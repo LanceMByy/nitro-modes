@@ -105,15 +105,29 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(r.stdout.strip(), "42")
 
     def test_app_cannot_change_brightness_at_all(self):
-        """The brightness feature was removed: no app file may call a brightness API."""
+        """The brightness feature was removed: no app file may call a brightness API.
+        The only brightness-related plan setting is in NitroCommon.ps1 (used by
+        Sync-PlanBrightness.ps1 and New-NitroPlans.ps1, which you run yourself): it copies
+        the active plan's own saved level into the other Nitro plan, so a switch keeps it."""
         root = TESTS.parent
-        files = [p for p in list(root.glob("*.py")) + list((root / "scripts").glob("*.ps1"))]
+        py = list(root.glob("*.py"))
+        ps = list((root / "scripts").glob("*.ps1"))
         self.assertFalse((root / "scripts" / "Brightness.ps1").exists())
-        for path in files:
+        for path in py + ps:
             text = path.read_text(encoding="utf-8-sig")
-            for api in ("WmiSetBrightness", "WmiMonitorBrightness", "Brightness.ps1",
-                        "SetMonitorBrightness", "VIDEONORMALLEVEL"):
+            for api in ("WmiSetBrightness", "WmiMonitorBrightness", "SetMonitorBrightness"):
                 self.assertNotIn(api, text, f"{path.name} mentions {api}")
+            self.assertIsNone(re.search(r"(?<![\w-])Brightness\.ps1", text),   # the old script
+                              f"{path.name} mentions Brightness.ps1")
+        for path in py:                           # the app never touches brightness settings
+            text = path.read_text(encoding="utf-8-sig")
+            for name in ("VIDEONORMALLEVEL", "ESBRIGHTNESS", "Sync-PlanBrightness",
+                         "Sync-NitroBrightness"):
+                self.assertNotIn(name, text, f"{path.name} mentions {name}")
+        for path in ps:
+            if path.name != "NitroCommon.ps1":
+                self.assertNotIn("VIDEONORMALLEVEL", path.read_text(encoding="utf-8-sig"),
+                                 f"{path.name} mentions VIDEONORMALLEVEL")
 
     def test_every_test_file_imports_the_guard_first(self):
         for path in sorted(TESTS.glob("test_*.py")):

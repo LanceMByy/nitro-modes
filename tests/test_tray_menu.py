@@ -165,30 +165,54 @@ class ConfirmDialogTest(unittest.TestCase):
         s = mock.Mock()
         s.ctl.status.return_value = status(mode, PERFORMANCE if mode != BATTERY else BATTERY)
         s.busy = threading.Lock()
+        s._asking = threading.Lock()
         return s
+
+    def test_quit_click_only_hands_off_to_a_thread(self):
+        s = self.fake_self(BATTERY)
+        with mock.patch.object(nitro_modes, "message_box") as box:
+            nitro_modes.TrayApp.quit(s)
+        s._in_thread.assert_called_once_with(s._quit)
+        box.assert_not_called()
+        s._stop.assert_not_called()
 
     def test_quit_in_auto_does_not_ask(self):
         s = self.fake_self(AUTO)
         with mock.patch.object(nitro_modes, "message_box") as box:
-            nitro_modes.TrayApp.quit(s)
+            nitro_modes.TrayApp._quit(s)
         box.assert_not_called()
         s._stop.assert_called_once()
 
     def test_quit_locked_asks_with_no_as_default_and_no_keeps_running(self):
         s = self.fake_self(PERFORMANCE)
         with mock.patch.object(nitro_modes, "message_box", return_value=7) as box:   # 7 = IDNO
-            nitro_modes.TrayApp.quit(s)
+            nitro_modes.TrayApp._quit(s)
         text, flags = box.call_args.args
         self.assertEqual(text, "You're locked to Performance. Quit anyway?")
         self.assertTrue(flags & nitro_modes.MB_DEFBUTTON2)
         self.assertTrue(flags & nitro_modes.MB_YESNO)
         s._stop.assert_not_called()
+        self.assertFalse(s._asking.locked())
 
     def test_quit_locked_yes_quits(self):
         s = self.fake_self(BATTERY)
         with mock.patch.object(nitro_modes, "message_box", return_value=nitro_modes.IDYES):
-            nitro_modes.TrayApp.quit(s)
+            nitro_modes.TrayApp._quit(s)
         s._stop.assert_called_once()
+
+    def test_second_quit_click_while_asking_opens_no_second_question(self):
+        s = self.fake_self(BATTERY)
+        s._asking.acquire()                              # first question still open
+        with mock.patch.object(nitro_modes, "message_box") as box:
+            nitro_modes.TrayApp._quit(s)
+        box.assert_not_called()
+        s._stop.assert_not_called()
+
+    def test_console_close_or_ctrl_c_quits_cleanly(self):
+        for event in (0, 2):                             # Ctrl+C, console window closed
+            s = self.fake_self(BATTERY)
+            self.assertTrue(nitro_modes.TrayApp._on_console_event(s, event))
+            s._stop.assert_called_once()
 
     def test_restore_confirm_defaults_to_no_and_no_runs_nothing(self):
         s = self.fake_self(AUTO)
@@ -208,6 +232,7 @@ class ConfirmDialogTest(unittest.TestCase):
         nitro_modes.TrayApp._stop(s)
         names = [c[0] for c in s.mock_calls]
         self.assertLess(names.index("refresh.put_back"), names.index("icon.stop"))
+        s.refresh.put_back.assert_called_once_with(final=True)   # no rate change after Quit
         self.assertTrue(s.stopping.set.called)
 
     def test_refresh_toggle_off_puts_back_and_on_reapplies(self):
@@ -231,6 +256,96 @@ class ConfirmDialogTest(unittest.TestCase):
         s._save_setting.return_value = False
         nitro_modes.TrayApp.toggle_refresh(s)
         s._in_thread.assert_not_called()
+
+
+class MenuClickThreadTest(unittest.TestCase):
+    """Menu clicks run on pystray's tray thread. A message box opened there froze (Quit
+    while locked to Battery). Every menu action that can show a box must return at once
+    and show it from another thread. Runs the real TrayApp methods on a stand-in object;
+    message_box, PowerShell and admin runs are fakes."""
+
+    PRIVATE = ("_quit", "_toggle_startup", "_toggle_energy_saver", "_load_saver",
+               "_save_setting", "_restore", "_cleanup")
+
+    def click(self, action, prepare=lambda s: None):
+        s = mock.Mock()
+        s.ctl.status.return_value = status(BATTERY, BATTERY)      # locked: Quit asks
+        s.busy, s._asking = threading.Lock(), threading.Lock()
+        s._in_thread.side_effect = lambda fn: nitro_modes.TrayApp._in_thread(s, fn)
+        for name in self.PRIVATE:
+            setattr(s, name, getattr(nitro_modes.TrayApp, name).__get__(s))
+        prepare(s)
+        clicked_on = threading.current_thread()                  # stands in for the tray thread
+        shown, done = [], threading.Event()
+
+        def box(text, flags=0):
+            shown.append((threading.current_thread(), text))
+            done.set()
+            return 7                                              # IDNO: nothing goes ahead
+
+        failing = mock.Mock(returncode=1, stdout="", stderr="failed (test)")
+        with mock.patch.object(nitro_modes, "message_box", side_effect=box), \
+             mock.patch.object(nitro_modes.subprocess, "run", return_value=failing), \
+             mock.patch.object(nitro_modes, "run_elevated", side_effect=AssertionError("must not run")), \
+             mock.patch.object(nitro_modes, "set_energy_saver", side_effect=RuntimeError("test")), \
+             mock.patch.object(nitro_modes, "query_energy_saver", return_value=None), \
+             mock.patch.object(nitro_modes, "startup_shortcut", return_value=Path("Z:/none.lnk")), \
+             mock.patch.object(nitro_modes, "log"):                   # expected errors, no noise
+            getattr(nitro_modes.TrayApp, action)(s)
+            self.assertTrue(done.wait(5), f"{action}: no message box was shown")
+        self.assertEqual(len(shown), 1, shown)
+        self.assertIsNot(shown[0][0], clicked_on, f"{action}: box opened on the clicking thread")
+        return s, shown[0][1]
+
+    def test_quit_when_locked(self):
+        s, text = self.click("quit")
+        self.assertEqual(text, "You're locked to Battery. Quit anyway?")
+        s._stop.assert_not_called()                              # answered No
+
+    def test_restore_confirm(self):
+        s, text = self.click("restore")
+        self.assertIn("delete both Nitro plans", text)
+
+    def test_cleanup_error(self):
+        _, text = self.click("cleanup")
+        self.assertIn("Clean-up could not start", text)
+
+    def test_start_at_login_error(self):
+        _, text = self.click("toggle_startup")
+        self.assertIn("Could not change Start at login", text)
+
+    def test_energy_saver_error(self):
+        _, text = self.click("toggle_energy_saver")
+        self.assertIn("Could not change the Energy saver setting", text)
+
+    def test_settings_save_error(self):
+        def prepare(s):
+            s.settings.refresh_enabled = True
+            s.settings.set_refresh_enabled.side_effect = OSError("disk full (test)")
+        s, text = self.click("toggle_refresh", prepare)
+        self.assertIn("disk full (test)", text)
+        s.refresh.put_back.assert_not_called()
+
+
+class MessageBoxSafetyNetTest(unittest.TestCase):
+    def test_message_box_never_opens_on_the_tray_thread(self):
+        user32 = mock.Mock()
+        opened_on, done = [], threading.Event()
+        user32.MessageBoxW.side_effect = lambda *a: (opened_on.append(threading.current_thread()), done.set(), 6)[-1]
+        with mock.patch.object(nitro_modes, "user32", user32), \
+             mock.patch.object(nitro_modes, "_tray_thread", threading.current_thread()), \
+             self.assertLogs("nitro", "ERROR"):
+            rc = nitro_modes.message_box("Quit anyway?", nitro_modes.MB_YESNO)
+            self.assertTrue(done.wait(5))
+        self.assertEqual(rc, 0)                                   # not IDYES: nothing goes ahead
+        self.assertIsNot(opened_on[0], threading.current_thread())
+
+    def test_message_box_on_other_threads_waits_for_the_answer(self):
+        user32 = mock.Mock()
+        user32.MessageBoxW.return_value = nitro_modes.IDYES
+        with mock.patch.object(nitro_modes, "user32", user32), \
+             mock.patch.object(nitro_modes, "_tray_thread", None):
+            self.assertEqual(nitro_modes.message_box("Quit anyway?", nitro_modes.MB_YESNO), nitro_modes.IDYES)
 
 
 if __name__ == "__main__":

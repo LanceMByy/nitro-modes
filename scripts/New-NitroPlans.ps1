@@ -26,6 +26,8 @@ $plans = [ordered]@{
             @{ Sub = 'SUB_PROCESSOR'; Key = 'PROCTHROTTLEMAX1'; AC = 100; DC = 100; Optional = $true }
             # Energy saver: never turned on by this plan (see Set-EnergySaver.ps1).
             @{ Sub = 'SUB_ENERGYSAVER'; Key = 'ESBATTTHRESHOLD'; AC = 0; DC = 0; Optional = $true }
+            # Energy saver never dims the screen (100% = full brightness), in both plans.
+            @{ Sub = 'SUB_ENERGYSAVER'; Key = 'ESBRIGHTNESS';    AC = 100; DC = 100; Optional = $true }
         )
     }
     Battery = @{
@@ -42,6 +44,8 @@ $plans = [ordered]@{
             @{ Sub = 'SUB_PROCESSOR'; Key = 'PROCTHROTTLEMAX1'; AC = 99; DC = 99; Optional = $true }
             # Energy saver on at 100% = always on while this plan runs on battery.
             @{ Sub = 'SUB_ENERGYSAVER'; Key = 'ESBATTTHRESHOLD'; AC = 100; DC = 100; Optional = $true }
+            # ...but it never dims the screen (100% = full brightness): brightness is yours.
+            @{ Sub = 'SUB_ENERGYSAVER'; Key = 'ESBRIGHTNESS';    AC = 100; DC = 100; Optional = $true }
         )
     }
 }
@@ -83,3 +87,11 @@ foreach ($mode in $plans.Keys) {
 
 Write-JsonFile $PlansFile $result
 Write-Host "Saved plan GUIDs to $PlansFile"
+
+# Same saved display brightness in both plans (copied from the active plan), so switching
+# between them never changes the brightness. Does not change which plan is active.
+try {
+    Sync-NitroBrightness ([pscustomobject]$result) | ForEach-Object { Write-Host $_ }
+} catch {
+    Write-Host "Brightness settings not synced: $($_.Exception.Message)"
+}

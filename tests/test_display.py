@@ -275,6 +275,37 @@ class ModeRefreshTest(unittest.TestCase):
         r.put_back()
         self.assertIsNotNone(self.point())
 
+    def test_quit_is_final_no_switch_after_it(self):
+        r = self.refresh()
+        r.on_switched(BATTERY)
+        r.put_back(final=True)                     # Quit / Restore
+        r.on_switched(BATTERY)                     # a switch that was already under way
+        self.assertEqual(self.screen.hz, 165)
+        self.assertEqual(self.screen.applies, [60, 165])
+        self.assertIsNone(self.point())
+
+    def test_feature_off_is_not_final(self):
+        r = self.refresh()
+        r.on_switched(BATTERY)
+        r.put_back()                               # unticking the checkbox
+        r.on_switched(BATTERY)                     # ticked again later
+        self.assertEqual(self.screen.hz, 60)
+
+    def test_killed_app_restarted_on_charger_brings_your_rate_back(self):
+        self.refresh().on_switched(BATTERY)        # then the app was killed at 60 Hz
+        ModeRefresh(FakeSettings(), self.screen, StateStore(self.store.path),
+                    sleep=no_sleep).on_switched(PERFORMANCE)
+        self.assertEqual(self.screen.hz, 165)
+        self.assertIsNone(self.point())
+
+    def test_killed_app_restarted_then_quit_brings_your_rate_back(self):
+        self.refresh().on_switched(BATTERY)        # killed at 60 Hz
+        r = ModeRefresh(FakeSettings(), self.screen, StateStore(self.store.path), sleep=no_sleep)
+        r.on_switched(BATTERY)                     # restarted, still locked to Battery: stays 60
+        self.assertEqual(self.point(), {"device": DEV, "before": 165, "set": 60})
+        r.put_back(final=True)                     # Quit
+        self.assertEqual(self.screen.hz, 165)
+
 
 class RevertCheckTest(unittest.TestCase):
     def test_pick_target(self):

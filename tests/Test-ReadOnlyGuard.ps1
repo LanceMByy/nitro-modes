@@ -29,6 +29,11 @@ function Get-Snapshot {
         $v = Get-PlanValue $plans.$mode.Guid 'SUB_ENERGYSAVER' 'ESBATTTHRESHOLD'
         $s["$mode.AC"] = $v.AC; $s["$mode.DC"] = $v.DC
     }
+    foreach ($mode in 'Performance', 'Battery') {             # brightness settings too
+        $b = Get-PlanValue $plans.$mode.Guid 'SUB_VIDEO' 'VIDEONORMALLEVEL'
+        $e = Get-PlanValue $plans.$mode.Guid 'SUB_ENERGYSAVER' 'ESBRIGHTNESS'
+        $s["$mode.Brightness"] = "$($b.AC)/$($b.DC)"; $s["$mode.SaverBrightness"] = "$($e.AC)/$($e.DC)"
+    }
     ($s.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' '
 }
 

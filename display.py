@@ -309,11 +309,14 @@ class ModeRefresh:
         self.store = store
         self.sleep = sleep
         self._lock = threading.Lock()
+        self._closed = False                     # set by put_back(final=True) on Quit / Restore
 
     def on_switched(self, plan: str) -> None:
         if not self.settings.refresh_enabled:
             return
         with self._lock:
+            if self._closed:                     # quitting: never change the rate again
+                return
             try:
                 self._apply(self.settings.refresh_for(plan))
             except NoInternalScreen as e:
@@ -352,9 +355,12 @@ class ModeRefresh:
             self.store.save_extra(self.KEY, saved if ours else None)
             raise
 
-    def put_back(self) -> None:
-        """For Quit, Restore and turning the feature off."""
+    def put_back(self, final: bool = False) -> None:
+        """For Quit, Restore and turning the feature off. final=True (Quit / Restore): later
+        on_switched calls do nothing, so a switch that was already under way can't undo this."""
         with self._lock:
+            if final:
+                self._closed = True
             saved = self.store.load_extra(self.KEY)
             if not isinstance(saved, dict):
                 return

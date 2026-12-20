@@ -60,11 +60,26 @@ def setup_logging() -> None:
                                               backupCount=2, encoding="utf-8")
     fh.setFormatter(fmt)
     log.addHandler(fh)
+    logging.getLogger("pystray").addHandler(fh)   # pystray's own errors, e.g. in a menu click
     if sys.stderr is not None:  # python.exe, not pythonw.exe
         sh = logging.StreamHandler()
         sh.setFormatter(fmt)
         log.addHandler(sh)
     log.setLevel(logging.INFO)
+    # Errors that Python only prints to the console (such as "Exception ignored on calling
+    # ctypes callback function: <function _dispatcher ...>") go to app.log too.
+    sys.unraisablehook = _log_unraisable
+    threading.excepthook = _log_thread_error
+
+
+def _log_unraisable(u) -> None:
+    log.error("Unhandled error in %r%s", u.object, f" ({u.err_msg})" if u.err_msg else "",
+              exc_info=(u.exc_type, u.exc_value, u.exc_traceback))
+
+
+def _log_thread_error(a) -> None:
+    log.error("Unhandled error in thread %s", a.thread.name if a.thread else "?",
+              exc_info=(a.exc_type, a.exc_value, a.exc_traceback))
 
 
 # --------------------------------------------------------------------------- Windows helpers
@@ -74,8 +89,29 @@ MB_ICONQUESTION, MB_DEFBUTTON2 = 0x20, 0x100   # DEFBUTTON2 = "No" is the defaul
 MB_TOPMOST, MB_SETFOREGROUND, IDYES = 0x40000, 0x10000, 6
 
 
+# The thread that runs pystray's message loop (set in TrayApp.run). Menu clicks are handled
+# on it, inside the tray menu's own message handling. A message box opened right there
+# shows up but never gets mouse clicks (it froze on Quit), and blocking this thread stalls
+# the tray. So every menu action that may ask something or take time goes to a worker
+# thread (TrayApp._in_thread); message_box refuses this thread as a safety net.
+_tray_thread: threading.Thread | None = None
+
+
 def message_box(text: str, flags: int = MB_OK | MB_ICONINFO) -> int:
+    """Shows a message box and waits for the answer. Returns 0 (= not Yes) without
+    waiting if called on the tray thread; the box is then shown from a worker thread."""
+    if _tray_thread is not None and threading.current_thread() is _tray_thread:
+        log.error("message_box called on the tray thread (bug); shown from a worker thread "
+                  "instead and treated as 'No': %s", text.splitlines()[0][:80])
+        threading.Thread(target=message_box, args=(text, flags), daemon=True).start()
+        return 0
     return user32.MessageBoxW(None, text, APP_NAME, flags | MB_TOPMOST | MB_SETFOREGROUND)
+
+
+def show_message(text: str, flags: int = MB_OK | MB_ICONINFO) -> None:
+    """Message box without waiting for it: for notices from code that may run on the
+    tray thread."""
+    threading.Thread(target=message_box, args=(text, flags), daemon=True).start()
 
 
 class SHELLEXECUTEINFOW(ctypes.Structure):
@@ -98,6 +134,12 @@ kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes
 kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
 kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
 kernel32.CreateMutexW.restype = wintypes.HANDLE
+
+# Console events (python.exe only): Ctrl+C, Ctrl+Break, closing the console window,
+# log off, shut down. Handled like Quit so the refresh rate is put back first.
+CTRL_EVENTS = {0: "Ctrl+C", 1: "Ctrl+Break", 2: "console window closed", 5: "log off", 6: "shut down"}
+PHANDLER_ROUTINE = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)
+kernel32.SetConsoleCtrlHandler.argtypes = [PHANDLER_ROUTINE, wintypes.BOOL]
 
 
 def run_elevated(params: str, show: int) -> int | None:
@@ -200,6 +242,8 @@ class TrayApp:
         self.wake = threading.Event()
         self.stopping = threading.Event()
         self.busy = threading.Lock()          # one Restore / Clean-up at a time
+        self._asking = threading.Lock()       # one "Quit anyway?" question at a time
+        self._console_handler = PHANDLER_ROUTINE(self._on_console_event)   # kept alive here
         self._shown = (None, None, None)
         self.icon = pystray.Icon("NitroModes", make_icon(self.ctl.status()), APP_NAME, build_menu(self))
 
@@ -229,7 +273,7 @@ class TrayApp:
             return True
         except OSError as e:
             log.exception("Could not save settings")
-            message_box(f"Could not save {self.settings.path}:\n{e}", MB_OK | MB_ICONERROR)
+            show_message(f"Could not save {self.settings.path}:\n{e}", MB_OK | MB_ICONERROR)
             return False
         finally:
             self.icon.update_menu()
@@ -275,12 +319,23 @@ class TrayApp:
         self._in_thread(self._restore)
 
     def quit(self) -> None:
-        question = quit_question(self.ctl.status())
-        if question and message_box(question, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES:
-            return
-        self._stop()
+        self._in_thread(self._quit)           # never ask on the tray thread (it froze there)
+
+    def _quit(self) -> None:
+        if not self._asking.acquire(blocking=False):
+            return                            # the question is already open
+        try:
+            question = quit_question(self.ctl.status())
+            if question and message_box(question, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES:
+                return
+            self._stop()
+        finally:
+            self._asking.release()
 
     def toggle_startup(self) -> None:
+        self._in_thread(self._toggle_startup)  # runs PowerShell, may show an error
+
+    def _toggle_startup(self) -> None:
         flag = "-Disable" if startup_shortcut().exists() else "-Enable"
         r = subprocess.run([POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
                             str(SCRIPTS_DIR / "Set-Startup.ps1"), flag],
@@ -295,8 +350,19 @@ class TrayApp:
         log.info("Quit (active plan is left as it is)")
         self.stopping.set()
         self.wake.set()
-        self.refresh.put_back()       # built-in screen's refresh rate, if Nitro Modes changed it
+        # Built-in screen's refresh rate, if Nitro Modes changed it; final: no change after this.
+        self.refresh.put_back(final=True)
         self.icon.stop()
+
+    def _on_console_event(self, event: int) -> bool:
+        """Ctrl+C / closing the console window etc.: quit cleanly, putting the refresh rate
+        back. Windows ends the process soon after this returns for 'closed'."""
+        log.info("Stopping: %s", CTRL_EVENTS.get(event, f"console event {event}"))
+        try:
+            self._stop()
+        except Exception:
+            log.exception("Stop after console event failed")
+        return True                   # handled: no KeyboardInterrupt inside the tray loop
 
     # -- Restore / Clean-up (admin, UAC) ---------------------------------------
     def _in_thread(self, fn) -> None:
@@ -428,10 +494,14 @@ class TrayApp:
             self.wake.clear()
 
     def run(self) -> None:
+        global _tray_thread
+
         def setup(icon):
             icon.visible = True
             threading.Thread(target=self._poll_loop, daemon=True).start()
         log.info("Started; saved mode: %s", self.ctl.status().mode)
+        kernel32.SetConsoleCtrlHandler(self._console_handler, True)
+        _tray_thread = threading.current_thread()     # icon.run() runs its loop right here
         self.icon.run(setup=setup)
 
 

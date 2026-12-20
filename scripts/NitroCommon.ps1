@@ -70,6 +70,70 @@ function Get-PlanValue([string]$Guid, [string]$Sub, [string]$Key) {
     [pscustomobject]@{ AC = [Convert]::ToInt32($ac.Groups[1].Value, 16); DC = [Convert]::ToInt32($dc.Groups[1].Value, 16) }
 }
 
+# ---------------------------------------------------------------- brightness (plan settings only)
+# Nitro Modes never sets the screen brightness. But Windows keeps a saved display brightness
+# in every power plan (SUB_VIDEO / VIDEONORMALLEVEL, AC and DC) and applies it when that plan
+# becomes active, and Energy saver dims the screen to its "Display brightness weight"
+# (SUB_ENERGYSAVER / ESBRIGHTNESS, 70% by default). Both made a mode switch change the
+# brightness. The fix stays in the plans: Energy saver brightness 100% (no dimming), and the
+# same saved display brightness in both Nitro plans.
+
+function Get-BrightnessWrites {
+    # Pure (no powercfg): the plan values Sync-NitroBrightness writes.
+    #   $NitroGuids  both Nitro plan GUIDs
+    #   $ActiveGuid  the active plan; its own saved brightness is never written
+    #   $Source      @{ AC; DC } saved display brightness of the active plan, or $null if unknown
+    param([string[]]$NitroGuids, [string]$ActiveGuid, $Source)
+    foreach ($g in $NitroGuids) {
+        [pscustomobject]@{ Guid = $g; Sub = 'SUB_ENERGYSAVER'; Key = 'ESBRIGHTNESS'; AC = 100; DC = 100 }
+        if ($Source -and $g -ne $ActiveGuid) {
+            [pscustomobject]@{ Guid = $g; Sub = 'SUB_VIDEO'; Key = 'VIDEONORMALLEVEL'; AC = [int]$Source.AC; DC = [int]$Source.DC }
+        }
+    }
+}
+
+function Get-NitroBrightness($Plans) {
+    # Read only: saved display brightness and Energy saver brightness of both Nitro plans.
+    $r = [ordered]@{}
+    foreach ($mode in 'Performance', 'Battery') {
+        $g = $Plans.$mode.Guid
+        $r[$mode] = [ordered]@{
+            Brightness       = Get-PlanValue $g 'SUB_VIDEO' 'VIDEONORMALLEVEL'
+            SaverBrightness  = Get-PlanValue $g 'SUB_ENERGYSAVER' 'ESBRIGHTNESS'
+        }
+    }
+    $r
+}
+
+function Sync-NitroBrightness($Plans) {
+    # Writes Get-BrightnessWrites, re-activates the active plan if it is a Nitro plan (so a
+    # changed Energy saver value applies now; its saved brightness is unchanged, so the screen
+    # stays as it is), then checks the result. Returns lines describing what was done.
+    Assert-WritesAllowed 'change the brightness settings of the Nitro plans'
+    $nitro  = @($Plans.Performance.Guid, $Plans.Battery.Guid)
+    $active = Get-ActiveScheme
+    $source = $null
+    try { $source = Get-PlanValue $active.Guid 'SUB_VIDEO' 'VIDEONORMALLEVEL' } catch { }
+    $writes = @(Get-BrightnessWrites -NitroGuids $nitro -ActiveGuid $active.Guid -Source $source)
+    foreach ($w in $writes) {
+        Invoke-Powercfg '/setacvalueindex' $w.Guid $w.Sub $w.Key $w.AC | Out-Null
+        Invoke-Powercfg '/setdcvalueindex' $w.Guid $w.Sub $w.Key $w.DC | Out-Null
+    }
+    if ($active.Guid -in $nitro) { Invoke-Powercfg '/setactive' $active.Guid | Out-Null }
+    foreach ($w in $writes) {
+        $now = Get-PlanValue $w.Guid $w.Sub $w.Key
+        if ($now.AC -ne $w.AC -or $now.DC -ne $w.DC) {
+            throw "$($w.Key) of plan $($w.Guid) is AC $($now.AC) / DC $($now.DC), expected AC $($w.AC) / DC $($w.DC)."
+        }
+    }
+    "Energy saver brightness: 100% in both Nitro plans (Energy saver no longer dims the screen)"
+    if ($source) {
+        "Display brightness: both Nitro plans now carry AC $($source.AC)% / DC $($source.DC)% (copied from the active plan, $($active.Name))"
+    } else {
+        "Display brightness: the active plan has no saved display brightness; not copied"
+    }
+}
+
 function Read-JsonFile([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path)) { return $null }
     Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
