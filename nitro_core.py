@@ -23,6 +23,8 @@ PERFORMANCE = "performance"
 BATTERY = "battery"
 MODES = (AUTO, PERFORMANCE, BATTERY)
 
+AUTO_RULE = "Auto: charger = Performance, battery = Battery"
+
 POLL_SECONDS = 3.0
 DEBOUNCE_SECONDS = 10.0
 RETRY_SECONDS = 30.0
@@ -117,15 +119,17 @@ class Status:
             return "Nitro Modes: paused (restoring original plan)"
         head = f"Nitro Modes: {names[self.applied]}"
         if self.locked:
-            line = f"{head} (locked)"
+            lines = [f"{head} (locked)"]
         else:
             power = {True: "on charger", False: "on battery", None: "power unknown"}[self.plugged]
-            line = f"{head} (Auto, {power})"
+            lines = [f"{head} (Auto, {power})"]
         if self.error:
-            line += f"\nSwitch failed: {self.error}"
+            lines.append(f"Switch failed: {self.error}")
         elif self.pending:
-            line += f"\nSwitching to {names[self.pending]} in {max(0, round(self.pending_in))}s"
-        return line[:127]  # Windows tray tooltip limit
+            lines.append(f"Switching to {names[self.pending]} in {max(0, round(self.pending_in))}s")
+        if not self.locked:
+            lines.append(AUTO_RULE)   # last, so the 127-char cut drops it before anything important
+        return "\n".join(lines)[:127]  # Windows tray tooltip limit
 
 
 class ModeController:

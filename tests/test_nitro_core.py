@@ -279,15 +279,28 @@ class ControllerTest(unittest.TestCase):
 
     # --- tooltip --------------------------------------------------------------
     def test_tooltip_texts(self):
+        rule = "Auto: charger = Performance, battery = Battery"
         ctl = self.make()
-        self.assertEqual(ctl.tick().tooltip(), "Nitro Modes: Performance (Auto, on charger)")
+        self.assertEqual(ctl.tick().tooltip(), f"Nitro Modes: Performance (Auto, on charger)\n{rule}")
         self.power.plugged = False
         self.clock.t += 3
-        self.assertEqual(ctl.tick().tooltip(),
-                         "Nitro Modes: Performance (Auto, on battery)\nSwitching to Battery in 10s")
+        pending = ctl.tick().tooltip()
+        self.assertEqual(pending, "Nitro Modes: Performance (Auto, on battery)\n"
+                                  f"Switching to Battery in 10s\n{rule}")
+        self.assertLessEqual(len(pending), 127)          # longest normal tooltip fits Windows' limit
         ctl.set_mode(BATTERY)
-        self.assertEqual(ctl.tick().tooltip(), "Nitro Modes: Battery (locked)")
-        self.assertLessEqual(len(ctl.status().tooltip()), 127)
+        self.assertEqual(ctl.tick().tooltip(), "Nitro Modes: Battery (locked)")   # no rule when locked
+
+    def test_long_error_keeps_status_and_error_drops_rule(self):
+        ctl = self.make()
+
+        def long_fail(plan):
+            raise RuntimeError("x" * 200)
+        ctl._switch = long_fail
+        tip = ctl.tick().tooltip()
+        self.assertEqual(len(tip), 127)
+        self.assertTrue(tip.startswith("Nitro Modes: no plan set (Auto, on charger)\nSwitch failed: xxx"))
+        self.assertNotIn("charger = Performance", tip)
 
 
 if __name__ == "__main__":

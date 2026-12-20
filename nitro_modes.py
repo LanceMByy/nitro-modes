@@ -26,8 +26,9 @@ import pystray
 from PIL import Image, ImageDraw, ImageFont
 
 from cleanup_dialog import format_result, show_cleanup_dialog
+from tray_menu import build_menu, quit_question, restore_confirm_text
 from nitro_core import (
-    AUTO, BATTERY, CREATE_NO_WINDOW, PERFORMANCE, POLL_SECONDS, PROJECT_DIR, SCRIPTS_DIR,
+    BATTERY, CREATE_NO_WINDOW, PERFORMANCE, POLL_SECONDS, PROJECT_DIR, SCRIPTS_DIR,
     ModeController, StateStore, Status, default_state_path, powershell_switcher,
     psutil_power_source,
 )
@@ -63,6 +64,7 @@ def setup_logging() -> None:
 # --------------------------------------------------------------------------- Windows helpers
 
 MB_OK, MB_YESNO, MB_ICONINFO, MB_ICONWARN, MB_ICONERROR = 0x0, 0x4, 0x40, 0x30, 0x10
+MB_ICONQUESTION, MB_DEFBUTTON2 = 0x20, 0x100   # DEFBUTTON2 = "No" is the default in Yes/No
 MB_TOPMOST, MB_SETFOREGROUND, IDYES = 0x40000, 0x10000, 6
 
 
@@ -184,36 +186,37 @@ class TrayApp:
         self.stopping = threading.Event()
         self.busy = threading.Lock()          # one Restore / Clean-up at a time
         self._shown = (None, None)
-        self.icon = pystray.Icon("NitroModes", make_icon(self.ctl.status()), APP_NAME, self._menu())
+        self.icon = pystray.Icon("NitroModes", make_icon(self.ctl.status()), APP_NAME, build_menu(self))
 
-    # -- menu ----------------------------------------------------------------
-    def _menu(self) -> pystray.Menu:
-        def mode_item(label, mode):
-            return pystray.MenuItem(label, lambda icon, item: self._choose(mode),
-                                    checked=lambda item: self.ctl.status().mode == mode, radio=True)
+    # -- menu actions (layout lives in tray_menu.py) --------------------------
+    def status(self) -> Status:
+        return self.ctl.status()
 
-        return pystray.Menu(
-            pystray.MenuItem(lambda item: self.ctl.status().tooltip().split("\n")[0]
-                             .replace("Nitro Modes: ", "Now: "), None, enabled=False),
-            pystray.Menu.SEPARATOR,
-            mode_item("Auto (charger = Performance, battery = Battery)", AUTO),
-            mode_item("Performance (locked)", PERFORMANCE),
-            mode_item("Battery (locked)", BATTERY),
-            pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Start at login", self._toggle_startup,
-                             checked=lambda item: startup_shortcut().exists()),
-            pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Restore original plan...", lambda: self._in_thread(self._restore)),
-            pystray.MenuItem("Clean up disk...", lambda: self._in_thread(self._cleanup)),
-            pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Quit", self._quit),
-        )
-
-    def _choose(self, mode: str) -> None:
+    def choose(self, mode: str) -> None:
         self.ctl.set_mode(mode)
         self.wake.set()               # apply now instead of at the next 3 s poll
 
-    def _toggle_startup(self) -> None:
+    def startup_enabled(self) -> bool:
+        return startup_shortcut().exists()
+
+    def open_logs(self) -> None:
+        for folder in (DATA_DIR, LOG_DIR):
+            folder.mkdir(parents=True, exist_ok=True)
+            os.startfile(folder)
+
+    def cleanup(self) -> None:
+        self._in_thread(self._cleanup)
+
+    def restore(self) -> None:
+        self._in_thread(self._restore)
+
+    def quit(self) -> None:
+        question = quit_question(self.ctl.status())
+        if question and message_box(question, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES:
+            return
+        self._stop()
+
+    def toggle_startup(self) -> None:
         flag = "-Disable" if startup_shortcut().exists() else "-Enable"
         r = subprocess.run([POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
                             str(SCRIPTS_DIR / "Set-Startup.ps1"), flag],
@@ -224,7 +227,7 @@ class TrayApp:
             message_box(f"Could not change Start at login:\n{out}", MB_OK | MB_ICONERROR)
         self.icon.update_menu()
 
-    def _quit(self) -> None:
+    def _stop(self) -> None:
         log.info("Quit (active plan is left as it is)")
         self.stopping.set()
         self.wake.set()
@@ -238,15 +241,14 @@ class TrayApp:
         if not self.busy.acquire(blocking=False):
             return
         try:
-            original = "your original plan"
+            original = "original"
             try:
-                original = f"'{json.loads((PROJECT_DIR / 'backup' / 'original.json').read_text('utf-8'))['Name']}'"
+                # PowerShell wrote it as UTF-8 with BOM, hence utf-8-sig.
+                original = json.loads((PROJECT_DIR / 'backup' / 'original.json').read_text('utf-8-sig'))['Name']
             except (OSError, ValueError, KeyError):
                 pass
-            if message_box(f"Switch back to {original} and delete the Nitro Performance and "
-                           "Nitro Battery plans?\n\nWindows will ask for admin permission. "
-                           "Nitro Modes closes when it is done.",
-                           MB_YESNO | MB_ICONWARN) != IDYES:
+            if message_box(restore_confirm_text(original),
+                           MB_YESNO | MB_ICONWARN | MB_DEFBUTTON2) != IDYES:
                 return
             self.ctl.set_paused(True)        # stop Auto from switching back to a Nitro plan
             self._refresh(self.ctl.status())
@@ -259,10 +261,10 @@ class TrayApp:
             if code is None:
                 message_box("Restore was cancelled at the UAC prompt. Nothing was changed.")
             elif code == 0:
-                message_box(f"Restored {original} and deleted the Nitro plans.\n\n"
+                message_box(f"Switched to the {original} plan and deleted the Nitro plans.\n\n"
                             "Nitro Modes will now close. To use it again, recreate the plans "
                             "with scripts\\New-NitroPlans.ps1 (admin).")
-                self._quit()
+                self._stop()                 # no "Quit anyway?" question here
                 return
             else:
                 message_box(f"Restore failed (exit code {code}).\nDetails: {logfile}",
