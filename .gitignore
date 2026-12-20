@@ -1,3 +1,6 @@
 logs/
 __pycache__/
 .venv/
+# created on each PC by the setup scripts; never shared
+backup/
+config/plans.json

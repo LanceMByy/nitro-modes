@@ -86,8 +86,12 @@ Battery; a circle means Auto, a rounded square means locked.
    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\New-NitroPlans.ps1
    ```
 
-   The backup goes to `backup\` and is what **Restore** puts back later. The plan IDs go
-   to `config\plans.json`. Neither script switches your active plan.
+   Run the backup first, while your usual plan is still active: it saves that plan to
+   `backup\` (an export plus `original.json`), and that is what **Restore** puts back
+   later. It never overwrites an existing backup. `New-NitroPlans.ps1` creates the two
+   plans and writes their IDs to `config\plans.json`; it refuses to run without the backup.
+   Neither script switches your active plan. Both files are specific to your PC, so they
+   are not part of the repository (see `.gitignore`).
 
 4. **(Optional) Try the refresh-rate switch once.** This switches the built-in screen to
    the other rate and asks "Keep?" for 15 seconds; anything but **Keep** (including doing
@@ -178,7 +182,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Cleanup.ps1 -Scra
 ```
 
 `Test-Cleanup.ps1` builds its test files inside the `-Scratch` folder (use a new, empty
-folder) and never touches your real Temp folders or Recycle Bin.
+folder) and never touches your real Temp folders or Recycle Bin. Before setup step 3,
+`Test-ReadOnlyGuard.ps1` and `Test-PlanBrightness.ps1` check what they can and skip the
+parts that need the Nitro plans; after setup they also check those plans (read only).
 
 ## License
 

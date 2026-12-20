@@ -23,8 +23,14 @@ function Invoke-Child([string]$Script, [string[]]$ArgList) {
 }
 
 $plans = Read-JsonFile $PlansFile
+$havePlans = [bool]($plans -and $plans.Performance -and $plans.Battery -and
+                    (Test-SchemeExists $plans.Performance.Guid) -and (Test-SchemeExists $plans.Battery.Guid))
+if (-not $havePlans) {
+    Write-Host 'Note: the Nitro plans are not created on this PC (fresh clone?): checking the active plan only.'
+}
 function Get-Snapshot {
     $s = [ordered]@{ Active = (Get-ActiveScheme).Guid }
+    if (-not $havePlans) { return "Active=$($s.Active)" }
     foreach ($mode in 'Performance', 'Battery') {
         $v = Get-PlanValue $plans.$mode.Guid 'SUB_ENERGYSAVER' 'ESBATTTHRESHOLD'
         $s["$mode.AC"] = $v.AC; $s["$mode.DC"] = $v.DC
@@ -41,9 +47,15 @@ function Get-Snapshot {
 $before = Get-Snapshot
 Write-Host "Before: $before"
 Check 'read: /getactivescheme'  ((Get-ActiveScheme).Guid -match $GuidPattern)
-Check 'read: /qh plan value'    ($before -match 'Battery.DC=\d+')
-$q = Invoke-Child 'Set-EnergySaver.ps1' @('-Query')
-Check 'read: Set-EnergySaver -Query' ($q.Code -eq 0 -and $q.Out -match '"Battery":\d+') $q.Out
+if ($havePlans) {
+    Check 'read: /qh plan value'    ($before -match 'Battery.DC=\d+')
+    $q = Invoke-Child 'Set-EnergySaver.ps1' @('-Query')
+    Check 'read: Set-EnergySaver -Query' ($q.Code -eq 0 -and $q.Out -match '"Battery":\d+') $q.Out
+} else {
+    $v = Get-PlanValue (Get-ActiveScheme).Guid 'SUB_PROCESSOR' 'PROCTHROTTLEMAX'
+    Check 'read: /qh plan value (active plan)' ($v.AC -is [int])
+    Write-Host 'SKIP  Set-EnergySaver -Query: needs the Nitro plans'
+}
 
 # ---------------------------------------------------------------- every change is refused
 $fake = '00000000-0000-0000-0000-000000000000'

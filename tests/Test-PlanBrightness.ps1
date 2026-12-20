@@ -41,7 +41,12 @@ Check 'refused: carry-over write in read-only mode' ((ErrorOf { Copy-PlanBrightn
 $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
 try { $q = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scripts 'Sync-PlanBrightness.ps1') -Query 2>&1 | ForEach-Object { "$_" } }
 finally { $ErrorActionPreference = $prev }
-Check 'read: Sync-PlanBrightness -Query' ($LASTEXITCODE -eq 0 -and ($q -join "`n") -match 'Nitro Battery\s+Energy saver brightness AC\s+\d+%') ($q -join "`n")
+if (Test-Path -LiteralPath $PlansFile) {
+    Check 'read: Sync-PlanBrightness -Query' ($LASTEXITCODE -eq 0 -and ($q -join "`n") -match 'Nitro Battery\s+Energy saver brightness AC\s+\d+%') ($q -join "`n")
+} else {           # fresh clone: says what to run first, changes nothing
+    Check 'read: Sync-PlanBrightness -Query without plans says to create them' (
+        $LASTEXITCODE -ne 0 -and ($q -join "`n") -match 'Run New-NitroPlans\.ps1') ($q -join "`n")
+}
 
 # ---------------------------------------------------------------- the switch, with fake powercfg
 # From here on every powercfg function is a fake that records; nothing reaches powercfg.exe.

@@ -4,6 +4,7 @@ and Restore / Clean-up never run: message_box and run_elevated are replaced with
 import guard  # noqa: F401  (must stay first: no real power-plan changes in tests)
 
 import sys
+import tempfile
 import threading
 import unittest
 from pathlib import Path
@@ -214,18 +215,32 @@ class ConfirmDialogTest(unittest.TestCase):
             self.assertTrue(nitro_modes.TrayApp._on_console_event(s, event))
             s._stop.assert_called_once()
 
-    def test_restore_confirm_defaults_to_no_and_no_runs_nothing(self):
-        s = self.fake_self(AUTO)
-        with mock.patch.object(nitro_modes, "message_box", return_value=7) as box, \
-             mock.patch.object(nitro_modes, "run_elevated", side_effect=AssertionError("must not run")) as run:
-            nitro_modes.TrayApp._restore(s)
-        text, flags = box.call_args.args
-        self.assertEqual(text, restore_confirm_text("Acer"))     # name read from backup\original.json
-        self.assertTrue(flags & nitro_modes.MB_DEFBUTTON2)
+    def restore_text(self, original_json):
+        """Runs the real _restore with a scratch project folder (backup\\original.json
+        holding original_json, or no backup at all) and answers No."""
+        with tempfile.TemporaryDirectory() as tmp:
+            if original_json is not None:
+                (Path(tmp) / "backup").mkdir()
+                (Path(tmp) / "backup" / "original.json").write_text(original_json, encoding="utf-8-sig")
+            s = self.fake_self(AUTO)
+            with mock.patch.object(nitro_modes, "PROJECT_DIR", Path(tmp)), \
+                 mock.patch.object(nitro_modes, "message_box", return_value=7) as box, \
+                 mock.patch.object(nitro_modes, "run_elevated", side_effect=AssertionError("must not run")) as run:
+                nitro_modes.TrayApp._restore(s)
         run.assert_not_called()
         s.ctl.set_paused.assert_not_called()
         s._stop.assert_not_called()
         self.assertFalse(s.busy.locked())
+        return box.call_args.args
+
+    def test_restore_confirm_defaults_to_no_and_no_runs_nothing(self):
+        text, flags = self.restore_text('{"Guid": "x", "Name": "Acer"}')
+        self.assertEqual(text, restore_confirm_text("Acer"))     # name read from backup\original.json
+        self.assertTrue(flags & nitro_modes.MB_DEFBUTTON2)
+
+    def test_restore_confirm_without_backup_says_original(self):
+        text, _ = self.restore_text(None)                         # fresh clone: no backup\ yet
+        self.assertEqual(text, restore_confirm_text("original"))
 
     def test_stop_puts_refresh_rate_back_before_closing(self):
         s = self.fake_self(AUTO)
