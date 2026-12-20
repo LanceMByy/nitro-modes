@@ -132,6 +132,71 @@ Check 'result: total 4000 bytes'              ($res.TotalFreedBytes -eq 4000)
 Check 'result: log written'                   (Test-Path -LiteralPath $res.LogFile)
 Check 'result: Recycle Bin and Disk Cleanup not run' (-not $res.Items.RecycleBin -and -not $res.Items.DiskCleanup)
 
+# ---------------------------------------------------------------- byte counts over 2 GB (Int64)
+$big  = [long]3090201405        # the Recycle Bin size that broke [math]::Max(0, ...)
+$five = [long]5GB
+Check 'regression: old [math]::Max(0, x) pattern throws over 2 GB' (Throws { [math]::Max(0, $big - [long]0) })
+Check 'diff: 3,090,201,405 - 0'        ((Get-PositiveDifference $big 0) -eq $big -and (Get-PositiveDifference $big 0) -is [long])
+Check 'diff: never negative'           ((Get-PositiveDifference 0 $big) -eq 0)
+Check 'diff: (5 GB + 3.09 GB) - 5 GB'  ((Get-PositiveDifference ($five + $big) $five) -eq $big)
+
+$script:rbSizes = @([pscustomobject]@{ Bytes = $big; Items = [long]259 }, [pscustomobject]@{ Bytes = [long]0; Items = [long]0 })
+$script:rbCall = 0
+$rb = Invoke-RecycleBinItem -GetSize { $script:rbSizes[$script:rbCall++] } -Clear { }
+Check 'recycle bin: 3,090,201,405 bytes freed' ($rb.FreedBytes -eq $big) "got $($rb.FreedBytes)"
+Check 'recycle bin: 259 items removed'         ($rb.Note -eq '259 items removed') $rb.Note
+$script:rbSizes = @([pscustomobject]@{ Bytes = ($five + $big); Items = [long]1000 }, [pscustomobject]@{ Bytes = $big; Items = [long]10 })
+$script:rbCall = 0
+$rb = Invoke-RecycleBinItem -GetSize { $script:rbSizes[$script:rbCall++] } -Clear { }
+Check 'recycle bin: partial empty frees 5 GB'  ($rb.FreedBytes -eq $five) "got $($rb.FreedBytes)"
+
+# Parentheses matter: in @(a, b + c) the comma binds first, giving (a, b) + c.
+$script:free = @([long]80GB, ([long]80GB + $five)); $script:freeCall = 0
+$gain = Measure-FreeSpaceGain -Action { } -GetFree { $script:free[$script:freeCall++] }
+Check 'disk cleanup: 5 GB free-space gain'     ($gain -eq $five) "got $gain"
+$script:free = @([long]80GB, ([long]80GB - $big)); $script:freeCall = 0
+Check 'disk cleanup: free space dropped -> 0'  ((Measure-FreeSpaceGain -Action { } -GetFree { $script:free[$script:freeCall++] }) -eq 0)
+
+$items = [ordered]@{
+    DiskCleanup = [ordered]@{ FreedBytes = $big;  Note = 'x' }
+    UserTemp    = [ordered]@{ FreedBytes = $five; Note = 'y' }
+    RecycleBin  = [ordered]@{ FreedBytes = $big;  Note = '259 items removed' }
+}
+$sum = New-CleanupSummary -Results $items -FreeBefore ([long]80GB) -FreeAfter ([long]80GB + $five + 2 * $big) -LogFile 'C:\x.log'
+$expectedTotal = $five + 2 * $big     # 11,549,111,930
+Check 'summary: total 11,549,111,930 bytes' ($sum.TotalFreedBytes -eq $expectedTotal -and $sum.TotalFreedBytes -is [long])
+$jsonFile = Join-Path $Scratch 'big-result.json'
+$sum | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $jsonFile -Encoding UTF8     # as Clean-Nitro does
+$back = Get-Content -LiteralPath $jsonFile -Raw | ConvertFrom-Json
+Check 'json: RecycleBin 3,090,201,405 survives round trip' ($back.Items.RecycleBin.FreedBytes -eq $big)
+Check 'json: UserTemp 5 GB survives round trip'            ($back.Items.UserTemp.FreedBytes -eq $five)
+Check 'json: total survives round trip'                    ($back.TotalFreedBytes -eq $expectedTotal)
+Check 'json: free-after survives round trip'               ($back.FreeAfter -eq ([long]80GB + $expectedTotal))
+
+# End to end through Clean-Nitro.ps1 with one sparse 3,090,201,405-byte file (uses ~no disk space).
+$bigTemp = Join-Path $Scratch 'bigtree\fakeuser\AppData\Local\Temp'
+New-Item -ItemType Directory -Force -Path $bigTemp | Out-Null
+$bigFile = Join-Path $bigTemp 'huge.tmp'
+[IO.File]::WriteAllBytes($bigFile, [byte[]]@())
+$ErrorActionPreference = 'Continue'
+& fsutil.exe sparse setflag $bigFile 1 2>&1 | Out-Null
+$sparseOk = ($LASTEXITCODE -eq 0)
+$ErrorActionPreference = 'Stop'
+if ($sparseOk) {
+    $fs = [IO.File]::Open($bigFile, 'Open', 'ReadWrite', 'None'); $fs.SetLength($big); $fs.Close()
+    (Get-Item -LiteralPath $bigFile).LastWriteTime = $old
+    $bigResult = Join-Path $Scratch 'big-e2e.json'
+    $r = Invoke-Clean @('-UserTemp', $bigTemp, '-WindowsTemp', $winTemp, '-Items', 'UserTemp',
+                        '-ResultFile', $bigResult, '-LogDir', (Join-Path $Scratch 'logs'))
+    $e2e = Get-Content -LiteralPath $bigResult -Raw | ConvertFrom-Json
+    Check 'e2e: 3,090,201,405-byte file reported freed' ($r.Code -eq 0 -and $e2e.Items.UserTemp.FreedBytes -eq $big) "got $($e2e.Items.UserTemp.FreedBytes) / $($r.Out)"
+    Check 'e2e: total matches'                          ($e2e.TotalFreedBytes -eq $big)
+    Check 'e2e: file deleted'                           (-not (Test-Path -LiteralPath $bigFile))
+} else {
+    Write-Host 'SKIP  e2e 3 GB file: fsutil could not mark it sparse without admin (not writing 3 GB)'
+    Remove-Item -LiteralPath $bigFile
+}
+
 # clean up the scratch tree (read-only flag first)
 (Get-Item -LiteralPath "$userTemp\readonly.tmp").IsReadOnly = $false
 

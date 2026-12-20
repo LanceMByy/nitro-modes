@@ -66,6 +66,37 @@ class DescribeTest(unittest.TestCase):
         self.assertIn("80.00 GB -> 81.00 GB", text)
 
 
+class BigNumbersTest(unittest.TestCase):
+    """Byte counts over 2 GB, as written by Clean-Nitro.ps1 (PowerShell UTF-8 JSON with BOM)."""
+
+    BIG = 3_090_201_405
+    FIVE = 5 * GB
+
+    def test_format_result_over_2gb(self):
+        text = format_result({
+            "Items": {"RecycleBin": {"FreedBytes": self.BIG, "Note": "259 items removed"},
+                      "UserTemp": {"FreedBytes": self.FIVE, "Note": ""}},
+            "TotalFreedBytes": self.BIG + self.FIVE,
+            "FreeBefore": 80 * GB, "FreeAfter": 80 * GB + self.BIG + self.FIVE})
+        self.assertIn("Recycle Bin: 2.88 GB freed (259 items removed)", text)
+        self.assertIn("Your Temp: 5.00 GB freed", text)
+        self.assertIn("Total freed: 7.88 GB", text)
+        self.assertIn("80.00 GB -> 87.88 GB", text)
+
+    def test_result_file_with_bom_and_big_numbers_parses(self):
+        import json
+        import tempfile
+        raw = ('\ufeff{"Items":{"RecycleBin":{"FreedBytes":3090201405,"Note":"259 items removed"}},'
+               '"TotalFreedBytes":3090201405,"FreeBefore":85899345920,"FreeAfter":88989547325,'
+               '"LogFile":"C:\\\\x.log"}')
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "r.json"
+            p.write_text(raw, encoding="utf-8")
+            res = json.loads(p.read_text(encoding="utf-8-sig"))   # as nitro_modes.py reads it
+        self.assertEqual(res["Items"]["RecycleBin"]["FreedBytes"], self.BIG)
+        self.assertIn("Recycle Bin: 2.88 GB freed", format_result(res))
+
+
 class DialogTest(unittest.TestCase):
     def test_cancel_returns_none(self):
         self.assertIsNone(show_cleanup_dialog(measure(), _auto=lambda root, *a: root.destroy()))

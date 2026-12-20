@@ -70,29 +70,27 @@ $logFile = Join-Path $LogDir ('Clean-Nitro-{0}.log' -f (Get-Date -Format 'yyyyMM
 Start-Transcript -LiteralPath $logFile -Force | Out-Null
 
 $results = [ordered]@{}
-$freeBefore = Get-FreeBytes
+[long]$freeBefore = Get-FreeBytes
 try {
     Write-Host "Clean-up started $(Get-Date -Format s). Items: $($chosen -join ', '). Free on C: $(Format-Size $freeBefore)"
     foreach ($item in $ValidItems | Where-Object { $chosen -contains $_ }) {
-        $r = [ordered]@{ FreedBytes = 0; Note = '' }
+        $r = [ordered]@{ FreedBytes = [long]0; Note = '' }
         try {
             switch ($item) {
                 'UserTemp' {
                     $x = Remove-OldFiles -Root $UserTemp
-                    $r.FreedBytes = $x.FreedBytes
+                    $r.FreedBytes = [long]$x.FreedBytes
                     $r.Note = "$($x.Deleted) files deleted, $($x.Skipped) in use/skipped, $($x.FoldersRemoved) empty folders removed"
                 }
                 'WindowsTemp' {
                     $x = Remove-OldFiles -Root $WindowsTemp
-                    $r.FreedBytes = $x.FreedBytes
+                    $r.FreedBytes = [long]$x.FreedBytes
                     $r.Note = "$($x.Deleted) files deleted, $($x.Skipped) in use/skipped, $($x.FoldersRemoved) empty folders removed"
                 }
                 'RecycleBin' {
-                    $before = Get-RecycleBinSize
-                    Clear-RecycleBin -Force -ErrorAction SilentlyContinue
-                    $after = Get-RecycleBinSize
-                    $r.FreedBytes = [math]::Max(0, $before.Bytes - $after.Bytes)
-                    $r.Note = "$($before.Items - $after.Items) items removed"
+                    $x = Invoke-RecycleBinItem
+                    $r.FreedBytes = [long]$x.FreedBytes
+                    $r.Note = $x.Note
                 }
                 'DiskCleanup' {
                     $sel = Get-DiskCleanupSelection
@@ -106,10 +104,10 @@ try {
                     } elseif ($sel.Selected.Count -eq 0) {
                         $r.Note = 'Skipped: no Disk Cleanup categories selected'
                     } else {
-                        $b = Get-FreeBytes
                         Write-Host "Running cleanmgr /sagerun:77 ($($sel.Selected -join ', '))"
-                        Start-Process -FilePath cleanmgr.exe -ArgumentList '/sagerun:77' -Wait
-                        $r.FreedBytes = [math]::Max(0, (Get-FreeBytes) - $b)
+                        $r.FreedBytes = Measure-FreeSpaceGain -Action {
+                            Start-Process -FilePath cleanmgr.exe -ArgumentList '/sagerun:77' -Wait
+                        }
                         $r.Note = "approx., from free-space change; categories: $($sel.Selected -join ', ')"
                     }
                 }
@@ -121,13 +119,12 @@ try {
         Write-Host ("{0,-12} freed {1,10}  {2}" -f $item, (Format-Size $r.FreedBytes), $r.Note)
     }
 } finally {
-    $freeAfter = Get-FreeBytes
-    [long]$total = 0
-    foreach ($v in $results.Values) { $total += $v.FreedBytes }
-    Write-Host ("Total freed {0}. Free on C: {1} -> {2}" -f (Format-Size $total), (Format-Size $freeBefore), (Format-Size $freeAfter))
+    [long]$freeAfter = Get-FreeBytes
+    $summary = New-CleanupSummary -Results $results -FreeBefore $freeBefore -FreeAfter $freeAfter -LogFile $logFile
+    Write-Host ("Total freed {0}. Free on C: {1} -> {2}" -f (Format-Size $summary.TotalFreedBytes),
+                (Format-Size $freeBefore), (Format-Size $freeAfter))
     if ($ResultFile) {
-        [ordered]@{ Items = $results; TotalFreedBytes = $total; FreeBefore = $freeBefore; FreeAfter = $freeAfter
-                    LogFile = $logFile } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $ResultFile -Encoding UTF8
+        $summary | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $ResultFile -Encoding UTF8
     }
     Stop-Transcript | Out-Null
 }

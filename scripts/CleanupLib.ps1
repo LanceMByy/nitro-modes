@@ -63,7 +63,7 @@ function Get-OldFiles {
             if (Test-IsReparsePoint $c) { continue }               # never follow or delete links
             if (Test-ProtectedPath $c.FullName) { continue }
             if ($c -is [IO.DirectoryInfo]) { $dirs.Add($c); $stack.Push($c); continue }
-            $total += $c.Length
+            $total += [long]$c.Length
             if ($c.LastWriteTime -lt $Cutoff) { $files.Add($c) }
         }
     }
@@ -76,7 +76,7 @@ function Measure-OldFiles {
     param([Parameter(Mandatory)][string]$Root, [datetime]$Cutoff = (Get-Date).AddDays(-1))
     $scan = Get-OldFiles -Root $Root -Cutoff $Cutoff
     [long]$old = 0
-    foreach ($f in $scan.Files) { $old += $f.Length }
+    foreach ($f in $scan.Files) { $old += [long]$f.Length }
     [pscustomobject]@{ Path = $Root; Readable = $true; OldBytes = $old; OldFiles = $scan.Files.Count
                        TotalBytes = $scan.TotalBytes; UnreadableFolders = $scan.Unreadable }
 }
@@ -91,7 +91,7 @@ function Remove-OldFiles {
     foreach ($f in $scan.Files) {
         if (Test-ProtectedPath $f.FullName) { continue }          # second guard
         try {
-            $len = $f.Length
+            [long]$len = $f.Length
             [IO.File]::Delete($f.FullName)                         # fails on locked / read-only files
             $freed += $len; $deleted++
         } catch { $skipped++ }
@@ -130,7 +130,7 @@ public static class NitroRB {
 '@
     }
     $r = [NitroRB]::Query()
-    [pscustomobject]@{ Bytes = $r[0]; Items = $r[1] }
+    [pscustomobject]@{ Bytes = [long]$r[0]; Items = [long]$r[1] }
 }
 
 function Get-DiskCleanupSelection {
@@ -152,4 +152,48 @@ function Get-BlockedCategories([string[]]$Selected) {
       ForEach-Object { "$_ ($($BlockedDiskCleanup[$_]))" })
 }
 
-function Get-FreeBytes([string]$Drive = 'C') { (New-Object IO.DriveInfo $Drive).AvailableFreeSpace }
+function Get-FreeBytes([string]$Drive = 'C') { [long](New-Object IO.DriveInfo $Drive).AvailableFreeSpace }
+
+# ------------------------------------------------------------------ byte arithmetic (always Int64)
+# Never use [math]::Max(0, ...) for byte counts: the Int32 literal 0 makes PowerShell pick
+# Max(Int32, Int32), which throws for anything over 2 GB.
+
+function Get-PositiveDifference([long]$A, [long]$B) {
+    # max(0, A - B) as Int64.
+    [long]$d = $A - $B
+    if ($d -gt 0) { return $d }
+    return [long]0
+}
+
+function Invoke-RecycleBinItem {
+    # Empties the Recycle Bin and returns @{ FreedBytes; Note }. Size/clear are injectable for tests.
+    param(
+        [scriptblock]$GetSize = { Get-RecycleBinSize },
+        [scriptblock]$Clear   = { Clear-RecycleBin -Force -ErrorAction SilentlyContinue }
+    )
+    $before = & $GetSize
+    & $Clear
+    $after = & $GetSize
+    [ordered]@{
+        FreedBytes = Get-PositiveDifference $before.Bytes $after.Bytes
+        Note       = "$(Get-PositiveDifference $before.Items $after.Items) items removed"
+    }
+}
+
+function Measure-FreeSpaceGain {
+    # Runs $Action and returns how much free space it gained on C: (Int64, never negative).
+    param([Parameter(Mandatory)][scriptblock]$Action, [scriptblock]$GetFree = { Get-FreeBytes })
+    [long]$before = & $GetFree
+    & $Action
+    [long]$after = & $GetFree
+    Get-PositiveDifference $after $before
+}
+
+function New-CleanupSummary {
+    # The -ResultFile object: per-item results plus Int64 totals.
+    param([Parameter(Mandatory)]$Results, [long]$FreeBefore, [long]$FreeAfter, [string]$LogFile)
+    [long]$total = 0
+    foreach ($v in $Results.Values) { $total += [long]$v.FreedBytes }
+    [ordered]@{ Items = $Results; TotalFreedBytes = $total; FreeBefore = $FreeBefore
+                FreeAfter = $FreeAfter; LogFile = $LogFile }
+}
