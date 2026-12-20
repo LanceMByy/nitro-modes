@@ -25,6 +25,7 @@ from pathlib import Path
 import pystray
 from PIL import Image, ImageDraw, ImageFont
 
+from cleanup_dialog import format_result, show_cleanup_dialog
 from nitro_core import (
     AUTO, BATTERY, CREATE_NO_WINDOW, PERFORMANCE, POLL_SECONDS, PROJECT_DIR, SCRIPTS_DIR,
     ModeController, StateStore, Status, default_state_path, powershell_switcher,
@@ -280,15 +281,51 @@ class TrayApp:
             return
         try:
             script = SCRIPTS_DIR / "Clean-Nitro.ps1"
-            if not script.exists():
-                message_box("Clean-up is not built yet (v1 step 5).")
-                return
             user_temp = str(Path(os.environ["LOCALAPPDATA"]) / "Temp")   # this user's Temp
-            log.info("Clean-up: starting elevated for %s", user_temp)
-            code = run_elevated(ps_file_args(script, "-UserTemp", user_temp), SW_SHOWNORMAL)
+
+            # 1. Measure without admin (read-only).
+            self.icon.notify("Measuring what can be cleaned...", APP_NAME)
+            r = subprocess.run([POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                                str(script), "-Measure", "-UserTemp", user_temp],
+                               capture_output=True, text=True, timeout=600,
+                               creationflags=CREATE_NO_WINDOW)
+            if r.returncode != 0 or not r.stdout.strip():
+                raise RuntimeError(f"measuring failed: {(r.stderr or r.stdout).strip()[:300]}")
+            measure = json.loads(r.stdout.strip().splitlines()[-1])
+            log.info("Clean-up measure: user Temp %s old bytes, Recycle Bin %s bytes, Disk Cleanup %s",
+                     measure["UserTemp"]["OldBytes"], measure["RecycleBin"]["Bytes"],
+                     measure["DiskCleanup"])
+
+            # 2. Ask: one checkbox per item.
+            choice = show_cleanup_dialog(measure)
+            if not choice or not choice["items"]:
+                log.info("Clean-up: cancelled in dialog")
+                return
+
+            # 3. Run elevated with only the chosen items.
+            LOG_DIR.mkdir(exist_ok=True)
+            result_file = LOG_DIR / f"Clean-Nitro-result-{datetime.now():%Y%m%d-%H%M%S}.json"
+            args = ["-UserTemp", user_temp, "-Items", ",".join(choice["items"]),
+                    "-ResultFile", str(result_file)]
+            if choice["repick"]:
+                args.append("-RepickDiskCleanup")
+            log.info("Clean-up: starting elevated, items %s, repick %s", choice["items"], choice["repick"])
+            code = run_elevated(ps_file_args(script, *args), SW_HIDE)
             log.info("Clean-up: exit code %s", code)
             if code is None:
                 message_box("Clean-up was cancelled at the UAC prompt. Nothing was deleted.")
+                return
+
+            # 4. Report what was freed.
+            try:
+                res = json.loads(result_file.read_text(encoding="utf-8-sig"))
+            except (OSError, ValueError):
+                message_box(f"Clean-up ended (exit code {code}) without a result file.\n"
+                            f"See the Clean-Nitro log in {LOG_DIR}", MB_OK | MB_ICONERROR)
+                return
+            summary = format_result(res)
+            log.info("Clean-up result:\n%s", summary)
+            message_box(summary, MB_OK | (MB_ICONINFO if code == 0 else MB_ICONWARN))
         except Exception as e:
             log.exception("Clean-up error")
             message_box(f"Clean-up could not start: {e}", MB_OK | MB_ICONERROR)
