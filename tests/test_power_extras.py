@@ -1,6 +1,8 @@
 """Stage A extras with fakes: battery line, battery health, brightness restore point,
 notifications. Nothing here touches the real screen, battery report or power plans."""
 
+import guard  # noqa: F401  (must stay first: no real power-plan changes in tests)
+
 import sys
 import tempfile
 import unittest

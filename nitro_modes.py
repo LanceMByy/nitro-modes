@@ -29,8 +29,8 @@ from cleanup_dialog import format_result, show_cleanup_dialog
 from tray_menu import build_menu, quit_question, restore_confirm_text
 from nitro_core import (
     BATTERY, CREATE_NO_WINDOW, PERFORMANCE, POLL_SECONDS, PROJECT_DIR, SCRIPTS_DIR,
-    ModeController, StateStore, Status, default_state_path, powershell_switcher,
-    psutil_power_source,
+    ModeController, StateStore, Status, assert_writes_allowed, default_state_path,
+    powershell_switcher, psutil_power_source,
 )
 from nitro_settings import Settings
 from power_extras import (
@@ -104,6 +104,7 @@ def run_elevated(params: str, show: int) -> int | None:
 
     Returns the exit code, or None if the UAC prompt was declined.
     """
+    assert_writes_allowed(f"start an admin PowerShell ({params[:80]})")
     info = SHELLEXECUTEINFOW()
     info.cbSize = ctypes.sizeof(info)
     info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC

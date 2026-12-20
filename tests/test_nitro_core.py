@@ -3,6 +3,8 @@
 Run:  .venv\\Scripts\\python -m unittest discover -s tests -v
 """
 
+import guard  # noqa: F401  (must stay first: no real power-plan changes in tests)
+
 import json
 import sys
 import tempfile

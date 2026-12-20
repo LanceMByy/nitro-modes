@@ -1,5 +1,7 @@
 """config\\settings.json loading, defaults and saving (temp files only)."""
 
+import guard  # noqa: F401  (must stay first: no real power-plan changes in tests)
+
 import json
 import sys
 import tempfile

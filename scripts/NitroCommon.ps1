@@ -15,9 +15,20 @@ $script:GuidBalanced        = '381b4222-f694-41f0-9685-ff5bb260df2e'
 
 $script:GuidPattern = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
 
+# Read-only mode: with $env:NITRO_READ_ONLY = '1' (set by every test run) nothing may
+# change a power plan. powercfg is then limited to these reading commands.
+$script:PowercfgReadOnly = @('/list', '/l', '/getactivescheme', '/query', '/q', '/qh')
+
+function Assert-WritesAllowed([string]$What) {
+    if ($env:NITRO_READ_ONLY -eq '1') { throw "Read-only mode (NITRO_READ_ONLY=1): refused to $What." }
+}
+
 function Invoke-Powercfg {
     # Runs powercfg with the given arguments, throws if it fails, returns its output lines.
     param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Arguments)
+    if (-not $Arguments -or $Arguments[0].ToLower() -notin $PowercfgReadOnly) {
+        Assert-WritesAllowed "run powercfg $($Arguments -join ' ')"
+    }
     # In PowerShell 5.1, stderr from a native exe under ErrorActionPreference=Stop throws
     # before we can read the exit code, so relax it just for this call.
     $prev = $ErrorActionPreference

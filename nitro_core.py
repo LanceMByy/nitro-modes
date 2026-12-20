@@ -106,6 +106,19 @@ def psutil_power_source() -> Optional[bool]:
 
 CREATE_NO_WINDOW = 0x08000000
 
+# Read-only mode: every test run sets NITRO_READ_ONLY=1 (tests\guard.py). Each place that
+# could change the real system checks it first, and child PowerShell scripts inherit it.
+READ_ONLY_ENV = "NITRO_READ_ONLY"
+
+
+class ReadOnlyError(RuntimeError):
+    pass
+
+
+def assert_writes_allowed(what: str) -> None:
+    if os.environ.get(READ_ONLY_ENV) == "1":
+        raise ReadOnlyError(f"Read-only mode ({READ_ONLY_ENV}=1): refused to {what}")
+
 
 def plan_changed(output: str) -> bool:
     """False when Set-NitroPlan.ps1 found the plan already active."""
@@ -117,6 +130,7 @@ def powershell_switcher(plan: str) -> bool:
 
     Returns True if the active plan changed, False if it was already active.
     """
+    assert_writes_allowed(f"switch the power plan to {plan}")
     script = SCRIPTS_DIR / "Set-NitroPlan.ps1"
     result = subprocess.run(
         ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",

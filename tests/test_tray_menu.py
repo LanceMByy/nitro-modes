@@ -1,6 +1,8 @@
 """Tray menu layout, Quit / Restore confirmations. No tray icon is shown, no dialog pops up,
 and Restore / Clean-up never run: message_box and run_elevated are replaced with fakes."""
 
+import guard  # noqa: F401  (must stay first: no real power-plan changes in tests)
+
 import sys
 import threading
 import unittest

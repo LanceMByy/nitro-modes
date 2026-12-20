@@ -32,6 +32,8 @@ if ($Query) {
     return
 }
 
+Assert-WritesAllowed 'change the Energy saver level of the Nitro plans'
+
 $want = [ordered]@{ Battery = $(if ($Off) { 0 } else { 100 }); Performance = 0 }
 foreach ($mode in $want.Keys) {
     $guid = $plans.$mode.Guid

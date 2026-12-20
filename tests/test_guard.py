@@ -1,0 +1,85 @@
+"""The read-only guard: tests can't change real power plans, brightness or Energy saver.
+
+Each check is built so that even a broken guard would change nothing on this PC
+(no real switch happens: the subprocess layer would still block it)."""
+
+import guard  # noqa: F401  (must stay first)
+
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+TESTS = Path(__file__).resolve().parent
+sys.path.insert(0, str(TESTS.parent))
+
+import nitro_modes  # noqa: E402
+from nitro_core import (  # noqa: E402
+    AUTO, ModeController, ReadOnlyError, StateStore, powershell_switcher,
+)
+from power_extras import PowerShellBrightness, set_energy_saver  # noqa: E402
+
+PROJECT_MODULES = ("nitro_core", "nitro_modes", "nitro_settings", "power_extras",
+                   "tray_menu", "cleanup_dialog")
+
+
+class GuardTest(unittest.TestCase):
+    def test_read_only_mode_is_on(self):
+        self.assertEqual(os.environ.get("NITRO_READ_ONLY"), "1")
+
+    def test_app_write_points_refuse(self):
+        with self.assertRaises(ReadOnlyError):
+            powershell_switcher("battery")
+        with self.assertRaises(ReadOnlyError):
+            set_energy_saver(True)
+        with self.assertRaises(ReadOnlyError):
+            set_energy_saver(False)
+        with self.assertRaises(ReadOnlyError):
+            PowerShellBrightness().set(40)
+        with self.assertRaises(ReadOnlyError):
+            nitro_modes.run_elevated("-File Restore-Original.ps1", 0)
+
+    def test_controller_with_real_switcher_never_switches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = StateStore(Path(tmp) / "state.json")
+            store.save(AUTO)
+            ctl = ModeController(lambda: True, powershell_switcher, store)
+            s = ctl.tick()
+            self.assertIsNone(s.applied)
+            self.assertIn("Read-only mode", s.error)
+
+    def test_power_commands_cannot_start(self):
+        for cmd in (["powercfg", "/list"],                     # even reading is blocked here
+                    ["powercfg.exe", "/setactive", "00000000-0000-0000-0000-000000000000"],
+                    ["powershell.exe", "-File", "Set-EnergySaver.ps1"],
+                    "powershell -Command Get-Date",
+                    ["pwsh", "-v"],
+                    ["cleanmgr", "/sagerun:77"]):
+            with self.assertRaises(guard.BlockedCommand, msg=str(cmd)):
+                subprocess.run(cmd, capture_output=True)
+        with self.assertRaises(guard.BlockedCommand):
+            subprocess.run(["anything"], executable=r"C:\Windows\System32\powercfg.exe")
+        with self.assertRaises(guard.BlockedCommand):
+            os.system("powercfg /list")
+
+    def test_other_commands_still_work(self):
+        r = subprocess.run([sys.executable, "-c", "print(42)"], capture_output=True, text=True)
+        self.assertEqual(r.stdout.strip(), "42")
+
+    def test_every_test_file_imports_the_guard_first(self):
+        for path in sorted(TESTS.glob("test_*.py")):
+            lines = path.read_text(encoding="utf-8").splitlines()
+            imports = [i for i, l in enumerate(lines) if re.match(r"\s*(import|from)\s", l)]
+            guard_at = next((i for i in imports if re.match(r"import guard\b", lines[i])), None)
+            self.assertIsNotNone(guard_at, f"{path.name} does not import guard")
+            project = [i for i in imports
+                       if any(re.search(rf"\b{m}\b", lines[i]) for m in PROJECT_MODULES)]
+            self.assertTrue(project, path.name)
+            self.assertLess(guard_at, min(project), f"{path.name}: import guard before project modules")
+
+
+if __name__ == "__main__":
+    unittest.main()

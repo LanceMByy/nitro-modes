@@ -21,7 +21,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
-from nitro_core import BATTERY, CREATE_NO_WINDOW, PERFORMANCE, SCRIPTS_DIR, StateStore
+from nitro_core import (
+    BATTERY, CREATE_NO_WINDOW, PERFORMANCE, SCRIPTS_DIR, StateStore, assert_writes_allowed,
+)
 
 log = logging.getLogger("nitro")
 
@@ -177,6 +179,7 @@ class PowerShellBrightness:
         return self._run()
 
     def set(self, level: int) -> int:
+        assert_writes_allowed(f"set the brightness to {level}%")
         return self._run("-Set", str(int(level)))
 
 
@@ -258,4 +261,5 @@ def query_energy_saver() -> Optional[bool]:
 
 def set_energy_saver(on: bool) -> str:
     """Change the Nitro plans' Energy saver level (no admin needed here). Raises on failure."""
+    assert_writes_allowed("change the Energy saver level of the Nitro plans")
     return run_ps("Set-EnergySaver.ps1", *([] if on else ["-Off"])).strip()

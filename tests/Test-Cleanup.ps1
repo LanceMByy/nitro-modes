@@ -5,6 +5,7 @@
 param([Parameter(Mandatory)][string]$Scratch)
 
 $ErrorActionPreference = 'Stop'
+$env:NITRO_READ_ONLY = '1'     # safety net: any power-plan change in a child script is refused
 $root    = Split-Path -Parent $PSScriptRoot
 $scripts = Join-Path $root 'scripts'
 . (Join-Path $scripts 'CleanupLib.ps1')

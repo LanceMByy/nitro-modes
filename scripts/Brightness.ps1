@@ -10,6 +10,7 @@ param([ValidateRange(0, 100)][int]$Set)
 $ErrorActionPreference = 'Stop'
 
 if ($PSBoundParameters.ContainsKey('Set')) {
+    if ($env:NITRO_READ_ONLY -eq '1') { throw 'Read-only mode (NITRO_READ_ONLY=1): refused to change the brightness.' }
     $methods = @(Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorBrightnessMethods | Where-Object Active)
     if (-not $methods) { throw 'No built-in screen with brightness control found.' }
     # Timeout 0 = no time limit for this level.

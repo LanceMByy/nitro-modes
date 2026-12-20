@@ -3,6 +3,8 @@
 The last tests open the real Tk window for a moment and press its buttons automatically.
 """
 
+import guard  # noqa: F401  (must stay first: no real power-plan changes in tests)
+
 import sys
 import unittest
 from pathlib import Path
