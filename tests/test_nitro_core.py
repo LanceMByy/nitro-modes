@@ -237,6 +237,16 @@ class ControllerTest(unittest.TestCase):
             self.state_path.write_text(bad)
             self.assertEqual(StateStore(self.state_path).load(), AUTO, bad)
 
+    def test_extras_and_mode_live_side_by_side(self):
+        store = StateStore(self.state_path)
+        store.save_extra("brightness", {"before": 50, "set": 40})
+        store.save(BATTERY)
+        self.assertEqual(json.loads(self.state_path.read_text()),
+                         {"brightness": {"before": 50, "set": 40}, "mode": "battery"})
+        store.save_extra("brightness", None)                   # None removes the key
+        self.assertEqual(json.loads(self.state_path.read_text()), {"mode": "battery"})
+        self.assertIsNone(store.load_extra("brightness"))
+
     def test_invalid_mode_rejected(self):
         ctl = self.make()
         with self.assertRaises(ValueError):

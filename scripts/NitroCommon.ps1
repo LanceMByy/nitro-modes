@@ -50,6 +50,15 @@ function Test-SchemeExists([string]$Guid) {
     [bool](Get-SchemeList | Where-Object { $_.Guid -eq $Guid.ToLower() })
 }
 
+function Get-PlanValue([string]$Guid, [string]$Sub, [string]$Key) {
+    # Reads one setting of a plan (no admin needed). Returns @{ AC; DC } as numbers.
+    $out = (Invoke-Powercfg '/qh' $Guid $Sub $Key) -join "`n"
+    $ac = [regex]::Match($out, 'Current AC Power Setting Index:\s*0x([0-9a-fA-F]+)')
+    $dc = [regex]::Match($out, 'Current DC Power Setting Index:\s*0x([0-9a-fA-F]+)')
+    if (-not ($ac.Success -and $dc.Success)) { throw "Could not read $Key of plan $Guid." }
+    [pscustomobject]@{ AC = [Convert]::ToInt32($ac.Groups[1].Value, 16); DC = [Convert]::ToInt32($dc.Groups[1].Value, 16) }
+}
+
 function Read-JsonFile([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path)) { return $null }
     Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json

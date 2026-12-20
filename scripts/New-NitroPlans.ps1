@@ -24,6 +24,8 @@ $plans = [ordered]@{
             # 12th-gen hybrid CPU: the same limits for the P-core class, where Windows exposes it.
             @{ Sub = 'SUB_PROCESSOR'; Key = 'PROCTHROTTLEMIN1'; AC = 5;   DC = 5;   Optional = $true }
             @{ Sub = 'SUB_PROCESSOR'; Key = 'PROCTHROTTLEMAX1'; AC = 100; DC = 100; Optional = $true }
+            # Energy saver: never turned on by this plan (see Set-EnergySaver.ps1).
+            @{ Sub = 'SUB_ENERGYSAVER'; Key = 'ESBATTTHRESHOLD'; AC = 0; DC = 0; Optional = $true }
         )
     }
     Battery = @{
@@ -38,6 +40,8 @@ $plans = [ordered]@{
             @{ Sub = 'SUB_VIDEO';     Key = 'VIDEOIDLE';       AC = 600;  DC = 180 }
             @{ Sub = 'SUB_PROCESSOR'; Key = 'PROCTHROTTLEMIN1'; AC = 5;  DC = 5;  Optional = $true }
             @{ Sub = 'SUB_PROCESSOR'; Key = 'PROCTHROTTLEMAX1'; AC = 99; DC = 99; Optional = $true }
+            # Energy saver on at 100% = always on while this plan runs on battery.
+            @{ Sub = 'SUB_ENERGYSAVER'; Key = 'ESBATTTHRESHOLD'; AC = 100; DC = 100; Optional = $true }
         )
     }
 }

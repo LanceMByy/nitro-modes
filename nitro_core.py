@@ -40,28 +40,53 @@ def default_state_path() -> Path:
 
 
 class StateStore:
-    """Remembers the last chosen mode (auto / performance / battery) between restarts."""
+    """Remembers the last chosen mode (auto / performance / battery) between restarts,
+    plus small extras such as restore points ({"mode": ..., "brightness": {...}})."""
 
     def __init__(self, path: Optional[Path] = None):
         self.path = path or default_state_path()
+        self._lock = threading.Lock()
 
-    def load(self) -> str:
+    def _read(self) -> dict:
         try:
-            mode = json.loads(self.path.read_text(encoding="utf-8")).get("mode")
-            if mode in MODES:
-                return mode
-            log.warning("Ignoring unknown mode %r in %s", mode, self.path)
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+            log.warning("Ignoring %s: not a JSON object", self.path)
         except FileNotFoundError:
             pass
-        except (OSError, ValueError, AttributeError) as e:
-            log.warning("Could not read %s (%s); using Auto", self.path, e)
+        except (OSError, ValueError) as e:
+            log.warning("Could not read %s (%s)", self.path, e)
+        return {}
+
+    def _write(self, data: dict) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data), encoding="utf-8")
+        os.replace(tmp, self.path)
+
+    def load(self) -> str:
+        mode = self._read().get("mode", AUTO)
+        if mode in MODES:
+            return mode
+        log.warning("Ignoring unknown mode %r in %s; using Auto", mode, self.path)
         return AUTO
 
     def save(self, mode: str) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"mode": mode}), encoding="utf-8")
-        os.replace(tmp, self.path)
+        self.save_extra("mode", mode)
+
+    def load_extra(self, key: str):
+        return self._read().get(key)
+
+    def save_extra(self, key: str, value) -> None:
+        """Store one key, keeping the others. None removes the key."""
+        with self._lock:
+            data = self._read()
+            if value is None:
+                data.pop(key, None)
+            else:
+                data[key] = value
+            self._write(data)
 
 
 # --------------------------------------------------------------------------- power + switching
@@ -82,8 +107,16 @@ def psutil_power_source() -> Optional[bool]:
 CREATE_NO_WINDOW = 0x08000000
 
 
-def powershell_switcher(plan: str) -> None:
-    """Activate 'performance' or 'battery' via scripts\\Set-NitroPlan.ps1 (powercfg /setactive)."""
+def plan_changed(output: str) -> bool:
+    """False when Set-NitroPlan.ps1 found the plan already active."""
+    return not output.strip().startswith("Already active")
+
+
+def powershell_switcher(plan: str) -> bool:
+    """Activate 'performance' or 'battery' via scripts\\Set-NitroPlan.ps1 (powercfg /setactive).
+
+    Returns True if the active plan changed, False if it was already active.
+    """
     script = SCRIPTS_DIR / "Set-NitroPlan.ps1"
     result = subprocess.run(
         ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
@@ -95,6 +128,7 @@ def powershell_switcher(plan: str) -> None:
         # Keep the first line of PowerShell's error; that is the useful part.
         raise RuntimeError(out.splitlines()[0] if out else f"exit code {result.returncode}")
     log.info("Set-NitroPlan %s: %s", plan, out)
+    return plan_changed(out)
 
 
 # --------------------------------------------------------------------------- controller
