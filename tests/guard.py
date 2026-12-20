@@ -1,8 +1,8 @@
 """Safety guard for the Python tests. Every test_*.py imports it FIRST (test_guard.py checks
-that), so no test can change a real power plan, the brightness or anything else:
+that), so no test can change a real power plan, the screen or anything else:
 
-1. NITRO_READ_ONLY=1: the app's own write points refuse (plan switch, brightness, Energy
-   saver, UAC launches), and any PowerShell script started from here inherits it, where
+1. NITRO_READ_ONLY=1: the app's own write points refuse (plan switch, Energy saver,
+   UAC launches), and any PowerShell script started from here inherits it, where
    NitroCommon's Invoke-Powercfg then only allows reading commands.
 2. Starting powercfg, PowerShell or Disk Cleanup at all raises BlockedCommand. The tests use
    fakes, so a launch can only mean a missing fake.

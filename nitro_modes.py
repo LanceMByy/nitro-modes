@@ -34,7 +34,7 @@ from nitro_core import (
 )
 from nitro_settings import Settings
 from power_extras import (
-    BatteryHealth, ModeExtras, PowerShellBrightness, battery_line, query_energy_saver,
+    BatteryHealth, battery_line, query_energy_saver,
     read_battery_info, set_energy_saver,
 )
 
@@ -188,23 +188,17 @@ def make_icon(status: Status) -> Image.Image:
 class TrayApp:
     def __init__(self):
         self.store = StateStore()
+        self.store.forget_obsolete()                  # e.g. the old brightness restore point
         self.settings = Settings()
-        self.extras = ModeExtras(self.settings, PowerShellBrightness(), self.store)
         self.health = BatteryHealth(DATA_DIR / "battery-report.xml")
-        self._switches: list[str] = []                # filled by _switch during tick()
         self._battery: str | None = None              # battery menu line
         self._saver: bool | None = None               # Energy saver in Battery mode (from the plan)
-        self.ctl = ModeController(psutil_power_source, self._switch, self.store)
+        self.ctl = ModeController(psutil_power_source, powershell_switcher, self.store)
         self.wake = threading.Event()
         self.stopping = threading.Event()
         self.busy = threading.Lock()          # one Restore / Clean-up at a time
         self._shown = (None, None, None)
         self.icon = pystray.Icon("NitroModes", make_icon(self.ctl.status()), APP_NAME, build_menu(self))
-
-    def _switch(self, plan: str) -> None:
-        """Plan switcher for the controller; extras run after tick(), outside its lock."""
-        powershell_switcher(plan)
-        self._switches.append(plan)
 
     # -- menu actions (layout lives in tray_menu.py) --------------------------
     def status(self) -> Status:
@@ -216,29 +210,8 @@ class TrayApp:
     def energy_saver_enabled(self) -> bool | None:
         return self._saver
 
-    def toggle_brightness(self) -> None:
-        on = not self.settings.brightness_enabled
-        if not self._save_setting(self.settings.set_brightness_enabled, on):
-            return
-        applied = self.ctl.status().applied
-        if on and applied:
-            self._in_thread(lambda: self.extras.on_switched(applied))
-        elif not on:
-            self._in_thread(self.extras.put_back)
-
     def toggle_energy_saver(self) -> None:
         self._in_thread(self._toggle_energy_saver)
-
-    def _save_setting(self, setter, value) -> bool:
-        try:
-            setter(value)
-            return True
-        except OSError as e:
-            log.exception("Could not save settings")
-            message_box(f"Could not save {self.settings.path}:\n{e}", MB_OK | MB_ICONERROR)
-            return False
-        finally:
-            self.icon.update_menu()
 
     def _toggle_energy_saver(self) -> None:
         want = self._saver is not True
@@ -292,7 +265,6 @@ class TrayApp:
         log.info("Quit (active plan is left as it is)")
         self.stopping.set()
         self.wake.set()
-        self.extras.put_back()        # brightness, if Nitro Modes changed it
         self.icon.stop()
 
     # -- Restore / Clean-up (admin, UAC) ---------------------------------------
@@ -410,11 +382,6 @@ class TrayApp:
         while not self.stopping.is_set():
             try:
                 status = self.ctl.tick()
-                switches, self._switches = self._switches, []
-                for plan in switches:
-                    if self.stopping.is_set():
-                        break
-                    self.extras.on_switched(plan)
                 if self.health.claim():
                     self._in_thread(self.health.refresh)
                 self._battery = battery_line(read_battery_info(self.health.value))

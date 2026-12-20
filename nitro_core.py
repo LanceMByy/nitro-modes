@@ -41,13 +41,16 @@ def default_state_path() -> Path:
 
 class StateStore:
     """Remembers the last chosen mode (auto / performance / battery) between restarts,
-    plus small extras such as restore points ({"mode": ..., "brightness": {...}})."""
+    plus small extras such as restore points ({"mode": ..., "refresh_rate": {...}})."""
+
+    # Keys of removed features: never read back, dropped from the file on the next write.
+    OBSOLETE_KEYS = ("brightness",)
 
     def __init__(self, path: Optional[Path] = None):
         self.path = path or default_state_path()
         self._lock = threading.Lock()
 
-    def _read(self) -> dict:
+    def _read_raw(self) -> dict:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             if isinstance(data, dict):
@@ -58,6 +61,18 @@ class StateStore:
         except (OSError, ValueError) as e:
             log.warning("Could not read %s (%s)", self.path, e)
         return {}
+
+    def _read(self) -> dict:
+        return {k: v for k, v in self._read_raw().items() if k not in self.OBSOLETE_KEYS}
+
+    def forget_obsolete(self) -> None:
+        """Rewrite the file without keys of removed features (called once at app start)."""
+        with self._lock:
+            raw = self._read_raw()
+            if any(k in raw for k in self.OBSOLETE_KEYS):
+                self._write(self._read())
+                log.info("Dropped old keys from %s: %s", self.path,
+                         [k for k in self.OBSOLETE_KEYS if k in raw])
 
     def _write(self, data: dict) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)

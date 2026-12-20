@@ -241,13 +241,29 @@ class ControllerTest(unittest.TestCase):
 
     def test_extras_and_mode_live_side_by_side(self):
         store = StateStore(self.state_path)
-        store.save_extra("brightness", {"before": 50, "set": 40})
+        store.save_extra("refresh_rate", {"before": 165, "set": 60})
         store.save(BATTERY)
         self.assertEqual(json.loads(self.state_path.read_text()),
-                         {"brightness": {"before": 50, "set": 40}, "mode": "battery"})
-        store.save_extra("brightness", None)                   # None removes the key
+                         {"refresh_rate": {"before": 165, "set": 60}, "mode": "battery"})
+        store.save_extra("refresh_rate", None)                 # None removes the key
         self.assertEqual(json.loads(self.state_path.read_text()), {"mode": "battery"})
-        self.assertIsNone(store.load_extra("brightness"))
+        self.assertIsNone(store.load_extra("refresh_rate"))
+
+    def test_old_brightness_restore_point_is_ignored_and_dropped(self):
+        self.state_path.parent.mkdir(parents=True)
+        self.state_path.write_text(json.dumps({"mode": "battery", "brightness": {"before": 50, "set": 40}}))
+        store = StateStore(self.state_path)
+        self.assertIsNone(store.load_extra("brightness"))      # never read back
+        self.assertEqual(store.load(), BATTERY)
+        store.forget_obsolete()
+        self.assertEqual(json.loads(self.state_path.read_text()), {"mode": "battery"})
+        before = self.state_path.stat().st_mtime_ns
+        store.forget_obsolete()                                # nothing left: no rewrite
+        self.assertEqual(self.state_path.stat().st_mtime_ns, before)
+        # any other write also drops it
+        self.state_path.write_text(json.dumps({"mode": "auto", "brightness": {"before": 50, "set": 40}}))
+        store.save(PERFORMANCE)
+        self.assertEqual(json.loads(self.state_path.read_text()), {"mode": "performance"})
 
     def test_invalid_mode_rejected(self):
         ctl = self.make()

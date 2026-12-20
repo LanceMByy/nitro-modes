@@ -1,6 +1,6 @@
 # Read-only guard, PowerShell side. Sets NITRO_READ_ONLY=1 and checks that every power-plan
 # change is refused while reading still works. Each refused call is chosen so that even a
-# broken guard would change nothing (fake plan GUID, current brightness, current values).
+# broken guard would change nothing (fake plan GUID, current values).
 # A before/after snapshot of both Nitro plans proves nothing changed. Run without admin:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-ReadOnlyGuard.ps1
 
@@ -39,8 +39,6 @@ Check 'read: /getactivescheme'  ((Get-ActiveScheme).Guid -match $GuidPattern)
 Check 'read: /qh plan value'    ($before -match 'Battery.DC=\d+')
 $q = Invoke-Child 'Set-EnergySaver.ps1' @('-Query')
 Check 'read: Set-EnergySaver -Query' ($q.Code -eq 0 -and $q.Out -match '"Battery":\d+') $q.Out
-$b = Invoke-Child 'Brightness.ps1' @()
-Check 'read: Brightness.ps1'    ($b.Code -eq 0 -and $b.Out.Trim() -match '^\d+$') $b.Out
 
 # ---------------------------------------------------------------- every change is refused
 $fake = '00000000-0000-0000-0000-000000000000'
@@ -59,10 +57,6 @@ foreach ($w in $writes) {
     Check "refused: powercfg $($w -join ' ')" ((ErrorOf { Invoke-Powercfg @w }) -match 'Read-only mode')
 }
 Check 'refused: Assert-WritesAllowed' ((ErrorOf { Assert-WritesAllowed 'test' }) -match 'Read-only mode')
-
-$level = $b.Out.Trim()
-$r = Invoke-Child 'Brightness.ps1' @('-Set', $level)          # current level: harmless even if not refused
-Check 'refused: Brightness.ps1 -Set' ($r.Code -ne 0 -and $r.Out -match 'Read-only mode') $r.Out
 
 # The exact script that slipped. Set mode writes Battery 100 / Performance 0, so only run it
 # when those are already the values (then even a broken guard changes nothing).

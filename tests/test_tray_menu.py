@@ -15,35 +15,22 @@ import pystray  # noqa: E402
 
 import nitro_modes  # noqa: E402
 from nitro_core import AUTO, BATTERY, PERFORMANCE, Status  # noqa: E402
-from tray_menu import (  # noqa: E402
-    brightness_label, build_menu, quit_question, restore_confirm_text, status_line,
-)
+from tray_menu import build_menu, quit_question, restore_confirm_text, status_line  # noqa: E402
 
 SEP = "-"
 BATTERY_LINE = "Battery 87% · 2 h 10 min left · health 73%"
-BRIGHTNESS = "Brightness per mode (Battery 40%)"
 
 
 def status(mode=AUTO, applied=PERFORMANCE, plugged=True):
     return Status(mode, applied, plugged, None, 0.0, None, False)
 
 
-class FakeSettings:
-    def __init__(self, brightness=True, levels=None):
-        self.brightness_enabled = brightness
-        self.levels = {PERFORMANCE: None, BATTERY: 40} if levels is None else levels
-
-    def brightness_for(self, plan):
-        return self.levels.get(plan)
-
-
 class FakeApp:
-    def __init__(self, mode=AUTO, startup=False, battery=BATTERY_LINE, saver=True, settings=None):
+    def __init__(self, mode=AUTO, startup=False, battery=BATTERY_LINE, saver=True):
         self._status = status(mode, PERFORMANCE if mode != BATTERY else BATTERY)
         self._startup = startup
         self._battery = battery
         self._saver = saver
-        self.settings = settings or FakeSettings()
         self.calls = []
 
     def status(self): return self._status
@@ -52,7 +39,6 @@ class FakeApp:
     def energy_saver_enabled(self): return self._saver
     def choose(self, mode): self.calls.append(("choose", mode))
     def toggle_startup(self): self.calls.append(("toggle_startup",))
-    def toggle_brightness(self): self.calls.append(("toggle_brightness",))
     def toggle_energy_saver(self): self.calls.append(("toggle_energy_saver",))
     def open_logs(self): self.calls.append(("open_logs",))
     def cleanup(self): self.calls.append(("cleanup",))
@@ -93,23 +79,15 @@ class LayoutTest(unittest.TestCase):
     def test_settings_submenu_restore_last(self):
         settings = find(build_menu(FakeApp()), "Settings").submenu
         self.assertEqual(texts(settings), [
-            "Start at login", BRIGHTNESS,
+            "Start at login",
             "Energy saver in Battery mode", "Open log folder", SEP, "Restore original plan..."])
 
     def test_settings_checkboxes_follow_state(self):
         for on in (True, False):
-            app = FakeApp(settings=FakeSettings(brightness=on), saver=on)
-            settings = find(build_menu(app), "Settings").submenu
-            self.assertEqual(find(settings, BRIGHTNESS).checked, on)
+            settings = find(build_menu(FakeApp(saver=on)), "Settings").submenu
             self.assertEqual(find(settings, "Energy saver in Battery mode").checked, on)
         settings = find(build_menu(FakeApp(saver=None)), "Settings").submenu   # unknown = unchecked
         self.assertFalse(find(settings, "Energy saver in Battery mode").checked)
-
-    def test_brightness_label(self):
-        self.assertEqual(brightness_label(FakeSettings()), BRIGHTNESS)
-        self.assertEqual(brightness_label(FakeSettings(levels={PERFORMANCE: 80, BATTERY: 30})),
-                         "Brightness per mode (Performance 80%, Battery 30%)")
-        self.assertEqual(brightness_label(FakeSettings(levels={})), "Brightness per mode (none set)")
 
     def test_mode_radio_checks(self):
         for mode, label in ((AUTO, "Auto"), (PERFORMANCE, "Performance (locked)"), (BATTERY, "Battery (locked)")):
@@ -130,13 +108,12 @@ class LayoutTest(unittest.TestCase):
         find(menu, "Battery (locked)")(None)
         find(menu, "Clean up disk...")(None)
         find(settings, "Start at login")(None)
-        find(settings, BRIGHTNESS)(None)
         find(settings, "Energy saver in Battery mode")(None)
         find(settings, "Open log folder")(None)
         find(settings, "Restore original plan...")(None)
         find(menu, "Quit")(None)
         self.assertEqual(app.calls, [("choose", AUTO), ("choose", BATTERY), ("cleanup",),
-                                     ("toggle_startup",), ("toggle_brightness",), ("toggle_energy_saver",),
+                                     ("toggle_startup",), ("toggle_energy_saver",),
                                      ("open_logs",), ("restore",), ("quit",)])
 
 
@@ -154,7 +131,7 @@ class TextTest(unittest.TestCase):
         t = restore_confirm_text("Acer")
         for part in ("switch to the Acer power plan", "delete both Nitro plans",
                      "Nitro Performance and Nitro Battery", "close Nitro Modes",
-                     "Energy saver setting", "put the screen brightness back",
+                     "Energy saver setting",
                      "scripts\\New-NitroPlans.ps1"):
             self.assertIn(part, t)
 
@@ -204,35 +181,11 @@ class ConfirmDialogTest(unittest.TestCase):
         s._stop.assert_not_called()
         self.assertFalse(s.busy.locked())
 
-    def test_stop_puts_brightness_back_before_closing(self):
+    def test_stop_changes_nothing_on_screen(self):
         s = self.fake_self(AUTO)
         nitro_modes.TrayApp._stop(s)
-        names = [c[0] for c in s.mock_calls]
-        self.assertLess(names.index("extras.put_back"), names.index("icon.stop"))
         self.assertTrue(s.stopping.set.called)
-
-    def test_brightness_toggle_off_puts_back_and_on_reapplies(self):
-        for on_before, expected in ((True, "put_back"), (False, "on_switched")):
-            s = self.fake_self(AUTO)
-            s.settings.brightness_enabled = on_before
-            s._save_setting.return_value = True
-            s._in_thread.side_effect = lambda fn: fn()
-            nitro_modes.TrayApp.toggle_brightness(s)
-            s._save_setting.assert_called_once_with(s.settings.set_brightness_enabled, not on_before)
-            if expected == "put_back":
-                s.extras.put_back.assert_called_once()
-                s.extras.on_switched.assert_not_called()
-            else:
-                s.extras.on_switched.assert_called_once_with(PERFORMANCE)
-                s.extras.put_back.assert_not_called()
-
-    def test_failed_settings_save_changes_nothing_else(self):
-        s = self.fake_self(AUTO)
-        s.settings.brightness_enabled = True
-        s._save_setting.return_value = False
-        nitro_modes.TrayApp.toggle_brightness(s)
-        s._in_thread.assert_not_called()
-
+        s.icon.stop.assert_called_once()
 
 if __name__ == "__main__":
     unittest.main()

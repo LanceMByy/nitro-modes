@@ -1,5 +1,5 @@
-"""Stage A extras with fakes: battery line, battery health, brightness per mode and its
-restore point. Nothing here touches the real screen, battery report or power plans."""
+"""Stage A extras with fakes: battery line, battery health, and Energy saver
+status. Nothing here touches the real screen, battery report or power plans."""
 
 import guard  # noqa: F401  (must stay first: no real power-plan changes in tests)
 
@@ -10,9 +10,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from nitro_core import BATTERY, PERFORMANCE, StateStore  # noqa: E402
 from power_extras import (  # noqa: E402
-    BatteryHealth, BatteryInfo, ModeExtras, battery_info_from, battery_line, fmt_time_left,
+    BatteryHealth, BatteryInfo, battery_info_from, battery_line, fmt_time_left,
     parse_battery_report,
 )
 
@@ -126,168 +125,6 @@ class BatteryHealthTest(unittest.TestCase):
         self.assertFalse(h.claim())
         self.now += 1800
         self.assertTrue(h.claim())
-
-
-class FakeSettings:
-    def __init__(self, enabled=True, levels=None):
-        self.brightness_enabled = enabled
-        self.levels = {PERFORMANCE: None, BATTERY: 40} if levels is None else levels
-
-    def brightness_for(self, plan):
-        return self.levels.get(plan)
-
-
-class FakeBrightness:
-    def __init__(self, level=50, fail=False):
-        self.level = level
-        self.fail = fail
-        self.sets = []
-
-    def get(self):
-        if self.fail:
-            raise RuntimeError("WMI not available")
-        return self.level
-
-    def set(self, level):
-        self.sets.append(level)
-        self.level = level
-        return level
-
-
-class ModeExtrasTest(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.store = StateStore(Path(self.tmp.name) / "state.json")
-        self.store.save(BATTERY)
-        self.screen = FakeBrightness(50)
-
-    def extras(self, **kw):
-        return ModeExtras(FakeSettings(**kw), self.screen, self.store)
-
-    def point(self):
-        return self.store.load_extra("brightness")
-
-    # --- 1. Battery mode only lowers ------------------------------------------
-    def test_battery_dims_a_brighter_screen_with_restore_point(self):
-        self.extras().on_switched(BATTERY)
-        self.assertEqual(self.screen.sets, [40])
-        self.assertEqual(self.point(), {"before": 50, "set": 40})
-        self.assertEqual(self.store.load(), BATTERY)          # mode kept next to it
-
-    def test_battery_never_raises_a_dimmer_screen(self):
-        # Your test: 35% was raised to 40%.
-        self.screen.level = 35
-        self.extras().on_switched(BATTERY)
-        self.assertEqual(self.screen.sets, [])
-        self.assertEqual(self.screen.level, 35)
-        self.assertIsNone(self.point())
-
-    def test_battery_leaves_a_screen_exactly_at_the_level(self):
-        self.screen.level = 40
-        self.extras().on_switched(BATTERY)
-        self.assertEqual(self.screen.sets, [])
-        self.assertIsNone(self.point())
-
-    def test_any_mode_level_only_lowers(self):
-        x = self.extras(levels={PERFORMANCE: 80, BATTERY: 40})
-        self.screen.level = 60
-        x.on_switched(PERFORMANCE)                              # 60 < 80: left alone
-        self.assertEqual(self.screen.sets, [])
-        x.on_switched(BATTERY)                                  # 60 -> 40
-        x.on_switched(PERFORMANCE)                              # back to your 60, not up to 80
-        self.assertEqual(self.screen.sets, [40, 60])
-        self.assertIsNone(self.point())
-
-    def test_brightness_off_changes_nothing(self):
-        self.extras(enabled=False).on_switched(BATTERY)
-        self.assertEqual(self.screen.sets, [])
-        self.assertIsNone(self.point())
-
-    # --- 2. back to Performance puts your level back -----------------------------
-    def test_performance_puts_back_the_level_from_before_battery(self):
-        self.screen.level = 70
-        x = self.extras()
-        x.on_switched(BATTERY)
-        x.on_switched(PERFORMANCE)                              # Auto on charger does the same
-        self.assertEqual(self.screen.sets, [40, 70])
-        self.assertIsNone(self.point())
-
-    def test_performance_keeps_your_own_change(self):
-        x = self.extras()
-        x.on_switched(BATTERY)
-        self.screen.level = 30                                  # you dimmed it further yourself
-        x.on_switched(PERFORMANCE)
-        self.assertEqual(self.screen.level, 30)
-        self.assertEqual(self.screen.sets, [40])
-        self.assertIsNone(self.point())
-
-    def test_performance_without_restore_point_changes_nothing(self):
-        self.extras().on_switched(PERFORMANCE)
-        self.assertEqual(self.screen.sets, [])
-
-    def test_round_trips(self):
-        x = self.extras()
-        for _ in range(3):
-            x.on_switched(BATTERY)
-            self.assertEqual(self.screen.level, 40)
-            x.on_switched(PERFORMANCE)
-            self.assertEqual(self.screen.level, 50)
-        self.assertEqual(self.screen.sets, [40, 50] * 3)
-
-    def test_repeat_battery_keeps_the_original_level(self):
-        x = self.extras()
-        x.on_switched(BATTERY)
-        x.on_switched(BATTERY)                 # e.g. app restart in Battery mode: still ours
-        self.assertEqual(self.point(), {"before": 50, "set": 40})
-        self.assertEqual(self.screen.sets, [40])
-        x.on_switched(PERFORMANCE)
-        self.assertEqual(self.screen.level, 50)
-
-    def test_user_change_while_in_battery_is_respected(self):
-        x = self.extras()
-        x.on_switched(BATTERY)
-        self.screen.level = 70                 # you raised it again
-        x.on_switched(BATTERY)                 # dims your new level, remembers 70
-        self.assertEqual(self.point(), {"before": 70, "set": 40})
-        self.screen.level = 25                 # you lowered it below 40
-        x.on_switched(BATTERY)                 # left alone, stale restore point dropped
-        self.assertEqual(self.screen.level, 25)
-        self.assertIsNone(self.point())
-
-    # --- Quit / Restore / feature off -----------------------------------------
-    def test_put_back_restores_and_clears(self):
-        x = self.extras()
-        x.on_switched(BATTERY)
-        x.put_back()
-        self.assertEqual(self.screen.sets, [40, 50])
-        self.assertIsNone(self.point())
-        self.assertEqual(self.store.load(), BATTERY)
-
-    def test_put_back_leaves_your_own_level(self):
-        x = self.extras()
-        x.on_switched(BATTERY)
-        self.screen.level = 80
-        x.put_back()
-        self.assertEqual(self.screen.level, 80)
-        self.assertIsNone(self.point())
-
-    def test_put_back_without_restore_point_does_nothing(self):
-        self.extras().put_back()
-        self.assertEqual(self.screen.sets, [])
-
-    def test_restore_point_survives_restart(self):
-        self.extras().on_switched(BATTERY)
-        ModeExtras(FakeSettings(), self.screen, StateStore(self.store.path)).put_back()
-        self.assertEqual(self.screen.level, 50)
-
-    def test_errors_are_not_fatal(self):
-        self.screen.fail = True
-        x = self.extras()
-        x.on_switched(BATTERY)                 # must not raise
-        x.on_switched(PERFORMANCE)
-        x.put_back()
-        self.assertEqual(self.screen.sets, [])
 
 
 if __name__ == "__main__":

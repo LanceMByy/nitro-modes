@@ -1,9 +1,8 @@
-"""Extras that go with a mode switch: brightness, battery status, Energy saver.
+"""Battery status and Energy saver.
 
 Windows access is kept in small functions/classes so the logic can be tested with fakes:
 - battery status: GetSystemPowerStatus (documented Win32 call, no admin)
 - battery health: `powercfg /batteryreport /xml` (no admin), design vs full-charge capacity
-- brightness:     scripts\\Brightness.ps1 (WMI WmiMonitorBrightness*, built-in screen only)
 - Energy saver:   scripts\\Set-EnergySaver.ps1 (the Nitro plans' own ESBATTTHRESHOLD value)
 """
 
@@ -21,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
-from nitro_core import CREATE_NO_WINDOW, SCRIPTS_DIR, StateStore, assert_writes_allowed
+from nitro_core import CREATE_NO_WINDOW, SCRIPTS_DIR, assert_writes_allowed
 
 log = logging.getLogger("nitro")
 
@@ -163,92 +162,6 @@ class BatteryHealth:
             log.warning("Battery health not available: %s", e)
         finally:
             self._busy = False
-
-
-# --------------------------------------------------------------------------- brightness
-
-class PowerShellBrightness:
-    """Built-in screen brightness via scripts\\Brightness.ps1 (0-100)."""
-
-    def _run(self, *args: str) -> int:
-        return int(run_ps("Brightness.ps1", *args).strip().splitlines()[-1])
-
-    def get(self) -> int:
-        return self._run()
-
-    def set(self, level: int) -> int:
-        assert_writes_allowed(f"set the brightness to {level}%")
-        return self._run("-Set", str(int(level)))
-
-
-class ModeExtras:
-    """Brightness next to a plan switch. A mode's level only ever LOWERS the brightness.
-
-    Restore point (kept in state.json, key "brightness"):
-      {"before": <your level before Nitro Modes dimmed it>, "set": <level Nitro Modes set>}
-    The screen counts as "still ours" while it shows exactly "set"; then "before" is your
-    level. If you (or Windows) changed the brightness since, what's on screen is your level.
-
-    On each switch: your level, capped at the mode's level (None = no cap):
-      - below your level -> dim to it, remember your level;
-      - otherwise        -> leave your level (put it back first if the screen is still ours).
-    So Battery 40% leaves a 35% screen alone, and going back to Performance restores the
-    level from before Battery mode unless you changed it in the meantime.
-    """
-
-    KEY = "brightness"
-
-    def __init__(self, settings, brightness, store: StateStore):
-        self.settings = settings
-        self.brightness = brightness
-        self.store = store
-        self._lock = threading.Lock()
-
-    def on_switched(self, plan: str) -> None:
-        if self.settings.brightness_enabled:
-            self._apply(self.settings.brightness_for(plan))
-
-    def _apply(self, cap: Optional[int]) -> None:
-        with self._lock:
-            try:
-                current = self.brightness.get()
-                saved = self.store.load_extra(self.KEY)
-                ours = isinstance(saved, dict) and current == saved.get("set") \
-                    and isinstance(saved.get("before"), int)
-                yours = saved["before"] if ours else current
-                target = yours if cap is None else min(yours, cap)
-                if target < yours:
-                    self.store.save_extra(self.KEY, {"before": yours, "set": target})
-                    if current != target:
-                        self.brightness.set(target)
-                        log.info("Brightness %s%% -> %s%% (restore point %s%%)", current, target, yours)
-                    return
-                if ours and current != yours:
-                    self.brightness.set(yours)
-                    log.info("Brightness put back to %s%%", yours)
-                elif saved is not None and not ours:
-                    log.info("Brightness left at %s%% (changed since Nitro Modes set it)", current)
-                if saved is not None:
-                    self.store.save_extra(self.KEY, None)
-            except Exception as e:
-                log.warning("Brightness change failed: %s", e)
-
-    def put_back(self) -> None:
-        """For Quit, Restore and turning the feature off."""
-        with self._lock:
-            saved = self.store.load_extra(self.KEY)
-            if not isinstance(saved, dict):
-                return
-            try:
-                current = self.brightness.get()
-                if current == saved.get("set") and saved.get("before") not in (None, current):
-                    self.brightness.set(saved["before"])
-                    log.info("Brightness put back to %s%%", saved["before"])
-                else:
-                    log.info("Brightness left at %s%% (changed since Nitro Modes set it)", current)
-                self.store.save_extra(self.KEY, None)
-            except Exception as e:
-                log.warning("Could not put brightness back: %s", e)
 
 
 # --------------------------------------------------------------------------- Energy saver

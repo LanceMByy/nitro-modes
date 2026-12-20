@@ -1,4 +1,4 @@
-"""The read-only guard: tests can't change real power plans, brightness or Energy saver.
+"""The read-only guard: tests can't change real power plans, the screen or Energy saver.
 
 Each check is built so that even a broken guard would change nothing on this PC
 (no real switch happens: the subprocess layer would still block it)."""
@@ -20,7 +20,7 @@ import nitro_modes  # noqa: E402
 from nitro_core import (  # noqa: E402
     AUTO, ModeController, ReadOnlyError, StateStore, powershell_switcher,
 )
-from power_extras import PowerShellBrightness, set_energy_saver  # noqa: E402
+from power_extras import set_energy_saver  # noqa: E402
 
 PROJECT_MODULES = ("nitro_core", "nitro_modes", "nitro_settings", "power_extras",
                    "tray_menu", "cleanup_dialog")
@@ -37,8 +37,6 @@ class GuardTest(unittest.TestCase):
             set_energy_saver(True)
         with self.assertRaises(ReadOnlyError):
             set_energy_saver(False)
-        with self.assertRaises(ReadOnlyError):
-            PowerShellBrightness().set(40)
         with self.assertRaises(ReadOnlyError):
             nitro_modes.run_elevated("-File Restore-Original.ps1", 0)
 
@@ -68,6 +66,17 @@ class GuardTest(unittest.TestCase):
     def test_other_commands_still_work(self):
         r = subprocess.run([sys.executable, "-c", "print(42)"], capture_output=True, text=True)
         self.assertEqual(r.stdout.strip(), "42")
+
+    def test_app_cannot_change_brightness_at_all(self):
+        """The brightness feature was removed: no app file may call a brightness API."""
+        root = TESTS.parent
+        files = [p for p in list(root.glob("*.py")) + list((root / "scripts").glob("*.ps1"))]
+        self.assertFalse((root / "scripts" / "Brightness.ps1").exists())
+        for path in files:
+            text = path.read_text(encoding="utf-8-sig")
+            for api in ("WmiSetBrightness", "WmiMonitorBrightness", "Brightness.ps1",
+                        "SetMonitorBrightness", "VIDEONORMALLEVEL"):
+                self.assertNotIn(api, text, f"{path.name} mentions {api}")
 
     def test_every_test_file_imports_the_guard_first(self):
         for path in sorted(TESTS.glob("test_*.py")):
