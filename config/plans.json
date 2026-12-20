@@ -1,0 +1,10 @@
+﻿{
+    "Performance":  {
+                        "Guid":  "35fcf15f-3e58-4a17-97d1-6e5a32196375",
+                        "Name":  "Nitro Performance"
+                    },
+    "Battery":  {
+                    "Guid":  "266b634d-0c58-4d94-960e-c66bbd35d186",
+                    "Name":  "Nitro Battery"
+                }
+}
