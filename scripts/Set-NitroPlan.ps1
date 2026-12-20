@@ -1,5 +1,7 @@
 # Activates one plan: Performance, Battery, or Original (the backed-up plan).
-# Only runs powercfg /setactive. Prints the plan that is active afterwards.
+# Runs powercfg /setactive, and before switching into a Nitro plan copies the current plan's
+# saved display brightness into it (powercfg; if that fails it still switches).
+# Prints what it did and the plan that is active afterwards.
 
 param([Parameter(Mandatory)][ValidateSet('Performance', 'Battery', 'Original')][string]$Mode)
 
@@ -16,12 +18,7 @@ if ($Mode -eq 'Original') {
 
 if (-not (Test-SchemeExists $target.Guid)) { throw "Plan '$($target.Name)' ($($target.Guid)) no longer exists." }
 
-$active = Get-ActiveScheme
-if ($active.Guid -eq $target.Guid) {
-    Write-Host "Already active: $($active.Name)"
-} else {
-    Invoke-Powercfg '/setactive' $target.Guid | Out-Null
-    $active = Get-ActiveScheme
-    if ($active.Guid -ne $target.Guid) { throw "Switch did not take effect; active is $($active.Name)." }
-    Write-Host "Active: $($active.Name) ($($active.Guid))"
-}
+# Into a Nitro plan, the current plan's saved brightness is carried over first, so the switch
+# keeps your brightness (see NitroCommon.ps1). The original plan is never written to.
+$lines = Switch-NitroPlan $target -CarryBrightness:($Mode -ne 'Original')
+$lines | ForEach-Object { Write-Host $_ }

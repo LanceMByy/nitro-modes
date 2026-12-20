@@ -106,9 +106,9 @@ class GuardTest(unittest.TestCase):
 
     def test_app_cannot_change_brightness_at_all(self):
         """The brightness feature was removed: no app file may call a brightness API.
-        The only brightness-related plan setting is in NitroCommon.ps1 (used by
-        Sync-PlanBrightness.ps1 and New-NitroPlans.ps1, which you run yourself): it copies
-        the active plan's own saved level into the other Nitro plan, so a switch keeps it."""
+        The saved display brightness setting may be named in one place only: the carry-over
+        step Copy-PlanBrightness in NitroCommon.ps1, which copies the current plan's saved
+        level into the plan being switched to (powercfg), so a switch keeps your brightness."""
         root = TESTS.parent
         py = list(root.glob("*.py"))
         ps = list((root / "scripts").glob("*.ps1"))
@@ -121,13 +121,26 @@ class GuardTest(unittest.TestCase):
                               f"{path.name} mentions Brightness.ps1")
         for path in py:                           # the app never touches brightness settings
             text = path.read_text(encoding="utf-8-sig")
-            for name in ("VIDEONORMALLEVEL", "ESBRIGHTNESS", "Sync-PlanBrightness",
-                         "Sync-NitroBrightness"):
+            for name in ("VIDEONORMALLEVEL", "aded5e82", "ESBRIGHTNESS", "Sync-PlanBrightness",
+                         "Sync-NitroBrightness", "Copy-PlanBrightness"):
                 self.assertNotIn(name, text, f"{path.name} mentions {name}")
-        for path in ps:
-            if path.name != "NitroCommon.ps1":
-                self.assertNotIn("VIDEONORMALLEVEL", path.read_text(encoding="utf-8-sig"),
-                                 f"{path.name} mentions VIDEONORMALLEVEL")
+        hits = []
+        for path in ps:                           # the setting's alias or its GUID
+            text = path.read_text(encoding="utf-8-sig")
+            hits += [(path.name, m.start(), text) for m in
+                     re.finditer(r"VIDEONORMALLEVEL|aded5e82-b909-4619-9949-f5d71dac0bcb", text, re.I)]
+        self.assertEqual(len(hits), 1, [h[:2] for h in hits])
+        name, at, text = hits[0]
+        self.assertEqual(name, "NitroCommon.ps1")
+        start = text.index("function Copy-PlanBrightness")
+        nxt = text.find("\nfunction ", start + 1)
+        body = text[start:nxt if nxt != -1 else len(text)]
+        self.assertTrue(start < at < start + len(body), "named outside Copy-PlanBrightness")
+        # The copy step writes only what Get-BrightnessCarry returns (the source plan's own
+        # levels): no number of its own, no /setactive.
+        writes = re.findall(r"Invoke-Powercfg '(/\w+)' \$ToGuid \$sub \$key (\S+)", body)
+        self.assertEqual(writes, [("/setacvalueindex", "$w.AC"), ("/setdcvalueindex", "$w.DC")])
+        self.assertEqual(body.count("Invoke-Powercfg"), 2)
 
     def test_every_test_file_imports_the_guard_first(self):
         for path in sorted(TESTS.glob("test_*.py")):
