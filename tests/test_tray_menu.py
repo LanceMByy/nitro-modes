@@ -29,8 +29,7 @@ def status(mode=AUTO, applied=PERFORMANCE, plugged=True):
 
 
 class FakeSettings:
-    def __init__(self, notifications=True, brightness=True, levels=None):
-        self.notifications = notifications
+    def __init__(self, brightness=True, levels=None):
         self.brightness_enabled = brightness
         self.levels = {PERFORMANCE: None, BATTERY: 40} if levels is None else levels
 
@@ -53,7 +52,6 @@ class FakeApp:
     def energy_saver_enabled(self): return self._saver
     def choose(self, mode): self.calls.append(("choose", mode))
     def toggle_startup(self): self.calls.append(("toggle_startup",))
-    def toggle_notifications(self): self.calls.append(("toggle_notifications",))
     def toggle_brightness(self): self.calls.append(("toggle_brightness",))
     def toggle_energy_saver(self): self.calls.append(("toggle_energy_saver",))
     def open_logs(self): self.calls.append(("open_logs",))
@@ -95,14 +93,13 @@ class LayoutTest(unittest.TestCase):
     def test_settings_submenu_restore_last(self):
         settings = find(build_menu(FakeApp()), "Settings").submenu
         self.assertEqual(texts(settings), [
-            "Start at login", "Notify when the mode switches", BRIGHTNESS,
+            "Start at login", BRIGHTNESS,
             "Energy saver in Battery mode", "Open log folder", SEP, "Restore original plan..."])
 
     def test_settings_checkboxes_follow_state(self):
         for on in (True, False):
-            app = FakeApp(settings=FakeSettings(notifications=on, brightness=on), saver=on)
+            app = FakeApp(settings=FakeSettings(brightness=on), saver=on)
             settings = find(build_menu(app), "Settings").submenu
-            self.assertEqual(find(settings, "Notify when the mode switches").checked, on)
             self.assertEqual(find(settings, BRIGHTNESS).checked, on)
             self.assertEqual(find(settings, "Energy saver in Battery mode").checked, on)
         settings = find(build_menu(FakeApp(saver=None)), "Settings").submenu   # unknown = unchecked
@@ -133,15 +130,13 @@ class LayoutTest(unittest.TestCase):
         find(menu, "Battery (locked)")(None)
         find(menu, "Clean up disk...")(None)
         find(settings, "Start at login")(None)
-        find(settings, "Notify when the mode switches")(None)
         find(settings, BRIGHTNESS)(None)
         find(settings, "Energy saver in Battery mode")(None)
         find(settings, "Open log folder")(None)
         find(settings, "Restore original plan...")(None)
         find(menu, "Quit")(None)
         self.assertEqual(app.calls, [("choose", AUTO), ("choose", BATTERY), ("cleanup",),
-                                     ("toggle_startup",), ("toggle_notifications",),
-                                     ("toggle_brightness",), ("toggle_energy_saver",),
+                                     ("toggle_startup",), ("toggle_brightness",), ("toggle_energy_saver",),
                                      ("open_logs",), ("restore",), ("quit",)])
 
 
@@ -228,7 +223,7 @@ class ConfirmDialogTest(unittest.TestCase):
                 s.extras.put_back.assert_called_once()
                 s.extras.on_switched.assert_not_called()
             else:
-                s.extras.on_switched.assert_called_once_with(PERFORMANCE, changed=False)
+                s.extras.on_switched.assert_called_once_with(PERFORMANCE)
                 s.extras.put_back.assert_not_called()
 
     def test_failed_settings_save_changes_nothing_else(self):

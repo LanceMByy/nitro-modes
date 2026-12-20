@@ -4,9 +4,8 @@ build_menu() takes any object with these members:
     status() -> Status          choose(mode)          startup_enabled() -> bool
     toggle_startup()            open_logs()           cleanup()
     restore()                   quit()                battery_line() -> str | None
-    settings (nitro_settings.Settings)                toggle_notifications()
-    toggle_brightness()         energy_saver_enabled() -> bool | None
-    toggle_energy_saver()
+    settings (nitro_settings.Settings)                toggle_brightness()
+    energy_saver_enabled() -> bool | None             toggle_energy_saver()
 """
 
 from __future__ import annotations
@@ -60,8 +59,6 @@ def build_menu(app) -> pystray.Menu:
     settings = pystray.Menu(
         pystray.MenuItem("Start at login", lambda icon, item: app.toggle_startup(),
                          checked=lambda item: app.startup_enabled()),
-        pystray.MenuItem("Notify when the mode switches", lambda icon, item: app.toggle_notifications(),
-                         checked=lambda item: app.settings.notifications),
         pystray.MenuItem(lambda item: brightness_label(app.settings),
                          lambda icon, item: app.toggle_brightness(),
                          checked=lambda item: app.settings.brightness_enabled),

@@ -189,9 +189,9 @@ class TrayApp:
     def __init__(self):
         self.store = StateStore()
         self.settings = Settings()
-        self.extras = ModeExtras(self.settings, PowerShellBrightness(), self.store, self._notify)
+        self.extras = ModeExtras(self.settings, PowerShellBrightness(), self.store)
         self.health = BatteryHealth(DATA_DIR / "battery-report.xml")
-        self._switches: list[tuple[str, bool]] = []   # filled by _switch during tick()
+        self._switches: list[str] = []                # filled by _switch during tick()
         self._battery: str | None = None              # battery menu line
         self._saver: bool | None = None               # Energy saver in Battery mode (from the plan)
         self.ctl = ModeController(psutil_power_source, self._switch, self.store)
@@ -203,10 +203,8 @@ class TrayApp:
 
     def _switch(self, plan: str) -> None:
         """Plan switcher for the controller; extras run after tick(), outside its lock."""
-        self._switches.append((plan, powershell_switcher(plan)))
-
-    def _notify(self, text: str) -> None:
-        self.icon.notify(text, APP_NAME)
+        powershell_switcher(plan)
+        self._switches.append(plan)
 
     # -- menu actions (layout lives in tray_menu.py) --------------------------
     def status(self) -> Status:
@@ -218,16 +216,13 @@ class TrayApp:
     def energy_saver_enabled(self) -> bool | None:
         return self._saver
 
-    def toggle_notifications(self) -> None:
-        self._save_setting(self.settings.set_notifications, not self.settings.notifications)
-
     def toggle_brightness(self) -> None:
         on = not self.settings.brightness_enabled
         if not self._save_setting(self.settings.set_brightness_enabled, on):
             return
         applied = self.ctl.status().applied
         if on and applied:
-            self._in_thread(lambda: self.extras.on_switched(applied, changed=False))
+            self._in_thread(lambda: self.extras.on_switched(applied))
         elif not on:
             self._in_thread(self.extras.put_back)
 
@@ -416,10 +411,10 @@ class TrayApp:
             try:
                 status = self.ctl.tick()
                 switches, self._switches = self._switches, []
-                for plan, changed in switches:
+                for plan in switches:
                     if self.stopping.is_set():
                         break
-                    self.extras.on_switched(plan, changed)
+                    self.extras.on_switched(plan)
                 if self.health.claim():
                     self._in_thread(self.health.refresh)
                 self._battery = battery_line(read_battery_info(self.health.value))

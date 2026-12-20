@@ -24,13 +24,14 @@ SETTINGS_PATH = PROJECT_DIR / "config" / "settings.json"
 BRIGHTNESS_MIN = 5   # never dim the screen to (almost) black
 
 DEFAULTS = {
-    "notifications": True,                  # "Switched to Battery mode" pop-up
     "brightness": {
         "enabled": True,
         PERFORMANCE: None,                  # None = don't change
-        BATTERY: 40,                        # percent
+        BATTERY: 40,                        # percent; a mode's level only ever lowers it
     },
 }
+
+OBSOLETE = ("notifications",)               # removed features: dropped from the file on save
 
 
 def _valid_level(v) -> bool:
@@ -46,14 +47,8 @@ def clean(raw) -> tuple[dict, list[str]]:
         return data, ["the file is not a JSON object"]
 
     for key, value in raw.items():       # keep unknown keys as they are
-        if key not in DEFAULTS:
+        if key not in DEFAULTS and key not in OBSOLETE:
             data[key] = value
-
-    if "notifications" in raw:
-        if isinstance(raw["notifications"], bool):
-            data["notifications"] = raw["notifications"]
-        else:
-            problems.append("notifications must be true or false")
 
     b = raw.get("brightness")
     if b is not None:
@@ -103,10 +98,6 @@ class Settings:
 
     # -- values ------------------------------------------------------------------
     @property
-    def notifications(self) -> bool:
-        return self.data["notifications"]
-
-    @property
     def brightness_enabled(self) -> bool:
         return self.data["brightness"]["enabled"]
 
@@ -114,10 +105,6 @@ class Settings:
         return self.data["brightness"].get(plan)
 
     # -- toggles from the Settings menu --------------------------------------
-    def set_notifications(self, on: bool) -> None:
-        self.data["notifications"] = bool(on)
-        self.save()
-
     def set_brightness_enabled(self, on: bool) -> None:
         self.data["brightness"]["enabled"] = bool(on)
         self.save()

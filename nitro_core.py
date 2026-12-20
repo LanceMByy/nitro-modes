@@ -120,16 +120,8 @@ def assert_writes_allowed(what: str) -> None:
         raise ReadOnlyError(f"Read-only mode ({READ_ONLY_ENV}=1): refused to {what}")
 
 
-def plan_changed(output: str) -> bool:
-    """False when Set-NitroPlan.ps1 found the plan already active."""
-    return not output.strip().startswith("Already active")
-
-
-def powershell_switcher(plan: str) -> bool:
-    """Activate 'performance' or 'battery' via scripts\\Set-NitroPlan.ps1 (powercfg /setactive).
-
-    Returns True if the active plan changed, False if it was already active.
-    """
+def powershell_switcher(plan: str) -> None:
+    """Activate 'performance' or 'battery' via scripts\\Set-NitroPlan.ps1 (powercfg /setactive)."""
     assert_writes_allowed(f"switch the power plan to {plan}")
     script = SCRIPTS_DIR / "Set-NitroPlan.ps1"
     result = subprocess.run(
@@ -142,7 +134,6 @@ def powershell_switcher(plan: str) -> bool:
         # Keep the first line of PowerShell's error; that is the useful part.
         raise RuntimeError(out.splitlines()[0] if out else f"exit code {result.returncode}")
     log.info("Set-NitroPlan %s: %s", plan, out)
-    return plan_changed(out)
 
 
 # --------------------------------------------------------------------------- controller

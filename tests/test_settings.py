@@ -28,7 +28,7 @@ class SettingsTest(unittest.TestCase):
         s = Settings(SETTINGS_PATH)
         self.assertEqual(s.problems, [])
         self.assertEqual(s.data, DEFAULTS)
-        self.assertTrue(s.notifications)
+        self.assertNotIn("notifications", s.data)
         self.assertIsNone(s.brightness_for(PERFORMANCE))
         self.assertEqual(s.brightness_for(BATTERY), 40)
 
@@ -42,39 +42,42 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(len(s.problems), 1)
 
     def test_valid_values(self):
-        s = self.load('{"notifications": false, "brightness": {"enabled": false, '
-                      '"performance": 90, "battery": 25}}')
+        s = self.load('{"brightness": {"enabled": false, "performance": 90, "battery": 25}}')
         self.assertEqual(s.problems, [])
-        self.assertFalse(s.notifications)
         self.assertFalse(s.brightness_enabled)
         self.assertEqual((s.brightness_for(PERFORMANCE), s.brightness_for(BATTERY)), (90, 25))
 
     def test_bad_values_fall_back_one_by_one(self):
         for bad in ('0', '150', '"40"', 'true', '40.5'):
-            s = self.load('{"notifications": false, "brightness": {"battery": %s}}' % bad)
+            s = self.load('{"brightness": {"enabled": false, "battery": %s}}' % bad)
             self.assertEqual(s.brightness_for(BATTERY), 40, bad)
-            self.assertFalse(s.notifications, bad)        # the good value is still used
+            self.assertFalse(s.brightness_enabled, bad)   # the good value is still used
             self.assertEqual(len(s.problems), 1, bad)
-        s = self.load('{"notifications": "yes", "brightness": "dim"}')
-        self.assertEqual(s.data, DEFAULTS)
-        self.assertEqual(len(s.problems), 2)
+        s = self.load('{"brightness": "dim"}')
+        self.assertEqual((s.data, len(s.problems)), (DEFAULTS, 1))
+        s = self.load('{"brightness": {"enabled": "yes"}}')
+        self.assertEqual((s.data, len(s.problems)), (DEFAULTS, 1))
         s = self.load('[1, 2]')
         self.assertEqual((s.data, len(s.problems)), (DEFAULTS, 1))
 
     def test_bom_is_fine(self):
-        self.path.write_text('{"notifications": false}', encoding="utf-8-sig")
-        self.assertFalse(Settings(self.path).notifications)
+        self.path.write_text('{"brightness": {"battery": 30}}', encoding="utf-8-sig")
+        self.assertEqual(Settings(self.path).brightness_for(BATTERY), 30)
 
-    def test_toggles_save_and_keep_unknown_keys(self):
+    def test_old_notifications_key_is_dropped(self):
+        s = self.load('{"notifications": true, "brightness": {"battery": 30}}')
+        self.assertEqual(s.problems, [])
+        self.assertNotIn("notifications", s.data)
+        s.set_brightness_enabled(True)
+        self.assertNotIn("notifications", json.loads(self.path.read_text(encoding="utf-8")))
+
+    def test_toggle_saves_and_keeps_unknown_keys(self):
         s = self.load('{"refresh_rate": {"battery": 60}, "brightness": {"battery": 30}}')
-        s.set_notifications(False)
         s.set_brightness_enabled(False)
         saved = json.loads(self.path.read_text(encoding="utf-8"))
         self.assertEqual(saved["refresh_rate"], {"battery": 60})
         self.assertEqual(saved["brightness"], {"enabled": False, "performance": None, "battery": 30})
-        self.assertFalse(saved["notifications"])
-        again = Settings(self.path)
-        self.assertEqual((again.notifications, again.brightness_enabled), (False, False))
+        self.assertFalse(Settings(self.path).brightness_enabled)
 
 
 if __name__ == "__main__":
