@@ -39,8 +39,8 @@ they have not been tested.
 - **Refresh rate**: only the built-in screen is changed, only to rates Windows lists as
   supported, and only after Windows has accepted the mode in a test. External monitors
   and a duplicated display are never touched. Your own rate comes back on Quit, on
-  Restore and when you turn the feature off. The change isn't saved in Windows, so a
-  restart also brings your own setting back.
+  **Undo all changes and quit** and when you turn the feature off. The change isn't saved
+  in Windows, so a restart also brings your own setting back.
 - **Energy saver** comes on in Battery mode without dimming the screen.
 - **Brightness is yours**: the app never sets the brightness. Windows keeps a saved
   brightness per power plan, so before each switch the app copies the current plan's
@@ -87,8 +87,8 @@ Battery; a circle means Auto, a rounded square means locked.
    ```
 
    Run the backup first, while your usual plan is still active: it saves that plan to
-   `backup\` (an export plus `original.json`), and that is what **Restore** puts back
-   later. It never overwrites an existing backup. `New-NitroPlans.ps1` creates the two
+   `backup\` (an export plus `original.json`), and that is what **Undo all changes and quit**
+   switches back to later. It never overwrites an existing backup. `New-NitroPlans.ps1` creates the two
    plans and writes their IDs to `config\plans.json`; it refuses to run without the backup.
    Neither script switches your active plan. Both files are specific to your PC, so they
    are not part of the repository (see `.gitignore`).
@@ -128,7 +128,7 @@ Settings ▸   Start at login
              Energy saver in Battery mode
              Open log folder
              ─────────────
-             Restore original plan...
+             Undo all changes and quit...
 ───────────────
 Quit
 ```
@@ -140,7 +140,8 @@ Quit
   untick to turn each feature on or off.
 - **Settings ▸ Open log folder**: the app log is in `%APPDATA%\NitroModes\app.log`;
   clean-up and restore logs are in the project's `logs\` folder.
-- **Settings ▸ Restore original plan...**: see below.
+- **Settings ▸ Undo all changes and quit...**: asks first (No is the default), then see
+  *Safety* below.
 - **Quit**: closes the app and puts your refresh rate back. The active power plan stays
   as it is. When a mode is locked, it asks first.
 
@@ -156,14 +157,15 @@ The refresh rates can be changed in `config\settings.json`:
   Windows' display settings API, with a test first and a check afterwards.
 - **No services, Defender or Windows Update changes, no overclocking or undervolting,
   and no device is ever disabled.**
-- **Restore undoes the power changes.** *Settings ▸ Restore original plan...* switches
-  back to the plan you backed up in step 3, deletes both Nitro plans (and with them their
-  Energy saver and brightness settings), puts the refresh rate back and closes the app.
+- **Undo all changes and quit.** *Settings ▸ Undo all changes and quit...* switches back to
+  the plan you backed up in step 3 (on the author's laptop: the Acer plan), deletes both
+  Nitro plans (and with them their Energy saver and brightness settings), puts the screen's
+  refresh rate back and closes the app.
   To also remove the startup shortcut, untick **Start at login** first. Deleted clean-up
   files are not restored, which is why clean-up only removes temporary files and asks
   first.
 - Admin rights are only requested through the normal Windows UAC prompt, for setup,
-  clean-up and Restore.
+  clean-up and Undo all changes.
 
 ## Tests
 

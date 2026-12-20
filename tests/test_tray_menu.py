@@ -95,7 +95,7 @@ class LayoutTest(unittest.TestCase):
         settings = find(build_menu(FakeApp()), "Settings").submenu
         self.assertEqual(texts(settings), [
             "Start at login", REFRESH,
-            "Energy saver in Battery mode", "Open log folder", SEP, "Restore original plan..."])
+            "Energy saver in Battery mode", "Open log folder", SEP, "Undo all changes and quit..."])
 
     def test_settings_checkboxes_follow_state(self):
         for on in (True, False):
@@ -133,7 +133,7 @@ class LayoutTest(unittest.TestCase):
         find(settings, REFRESH)(None)
         find(settings, "Energy saver in Battery mode")(None)
         find(settings, "Open log folder")(None)
-        find(settings, "Restore original plan...")(None)
+        find(settings, "Undo all changes and quit...")(None)
         find(menu, "Quit")(None)
         self.assertEqual(app.calls, [("choose", AUTO), ("choose", BATTERY), ("cleanup",),
                                      ("toggle_startup",), ("toggle_refresh",), ("toggle_energy_saver",),
@@ -150,13 +150,24 @@ class TextTest(unittest.TestCase):
         self.assertEqual(quit_question(status(PERFORMANCE)), "You're locked to Performance. Quit anyway?")
         self.assertEqual(quit_question(status(BATTERY, BATTERY)), "You're locked to Battery. Quit anyway?")
 
-    def test_restore_text_says_exactly_what_happens(self):
+    def test_undo_text_matches_the_menu_item_and_says_exactly_what_happens(self):
         t = restore_confirm_text("Acer")
-        for part in ("switch to the Acer power plan", "delete both Nitro plans",
-                     "Nitro Performance and Nitro Battery", "close Nitro Modes",
-                     "Energy saver setting", "refresh rate back",
-                     "scripts\\New-NitroPlans.ps1"):
+        self.assertTrue(t.startswith("Undo all changes and quit?"))
+        steps = ["1. switch back to the Acer power plan",
+                 "2. delete both Nitro plans (Nitro Performance and Nitro Battery)",
+                 "3. put the screen's refresh rate back",
+                 "4. close"]
+        positions = [t.index(s) for s in steps]               # each present, in this order
+        self.assertEqual(positions, sorted(positions))
+        for part in ("admin permission", "scripts\\New-NitroPlans.ps1"):
             self.assertIn(part, t)
+        self.assertNotIn("Restore", t)
+
+    def test_undo_item_is_last_in_settings_after_a_separator(self):
+        items = find(build_menu(FakeApp()), "Settings").submenu.items
+        self.assertEqual(items[-1].text, "Undo all changes and quit...")
+        self.assertIs(items[-2], pystray.Menu.SEPARATOR)
+        self.assertNotIn("Restore original plan...", texts(find(build_menu(FakeApp()), "Settings").submenu))
 
 
 class ConfirmDialogTest(unittest.TestCase):

@@ -385,27 +385,27 @@ class TrayApp:
             self._refresh(self.ctl.status())
             LOG_DIR.mkdir(exist_ok=True)
             logfile = LOG_DIR / f"Restore-Original-{datetime.now():%Y%m%d-%H%M%S}.log"
-            log.info("Restore: starting elevated, log %s", logfile)
+            log.info("Undo all changes: starting elevated, log %s", logfile)
             code = run_elevated(ps_file_args(SCRIPTS_DIR / "Invoke-Logged.ps1", "-Script",
                                              "Restore-Original.ps1", "-LogFile", str(logfile)), SW_HIDE)
-            log.info("Restore: exit code %s", code)
+            log.info("Undo all changes: exit code %s", code)
             if code is None:
-                message_box("Restore was cancelled at the UAC prompt. Nothing was changed.")
+                message_box("Undo was cancelled at the admin prompt. Nothing was changed.")
             elif code == 0:
-                message_box(f"Switched to the {original} plan and deleted the Nitro plans.\n\n"
-                            "Nitro Modes will now close. To use it again, recreate the plans "
-                            "with scripts\\New-NitroPlans.ps1 (admin).")
-                self._stop()                 # no "Quit anyway?" question here
+                message_box(f"Switched back to the {original} plan and deleted both Nitro plans.\n\n"
+                            "Nitro Modes will now put the refresh rate back and close. To use it "
+                            "again, run scripts\\New-NitroPlans.ps1 in an admin PowerShell.")
+                self._stop()                 # puts the refresh rate back; no "Quit anyway?"
                 return
             else:
-                message_box(f"Restore failed (exit code {code}).\nDetails: {logfile}",
-                            MB_OK | MB_ICONERROR)
+                message_box(f"Undo all changes failed (exit code {code}). Nitro Modes keeps "
+                            f"running.\nDetails: {logfile}", MB_OK | MB_ICONERROR)
             self.ctl.set_paused(False)
             self.wake.set()
         except Exception as e:
-            log.exception("Restore error")
+            log.exception("Undo all changes: error")
             self.ctl.set_paused(False)
-            message_box(f"Restore could not start: {e}", MB_OK | MB_ICONERROR)
+            message_box(f"Undo all changes could not start: {e}", MB_OK | MB_ICONERROR)
         finally:
             self.busy.release()
 

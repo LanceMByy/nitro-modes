@@ -38,18 +38,21 @@ def quit_question(status: Status) -> str | None:
     return f"You're locked to {PLAN_NAMES[status.mode]}. Quit anyway?"
 
 
+UNDO_LABEL = "Undo all changes and quit..."
+
+
 def restore_confirm_text(original_name: str) -> str:
+    """Confirm text for UNDO_LABEL (the dialog defaults to No)."""
     return (
-        "Restore original plan?\n\n"
-        "This will:\n"
-        f"  1. switch to the {original_name} power plan,\n"
+        "Undo all changes and quit?\n\n"
+        "Nitro Modes will:\n"
+        f"  1. switch back to the {original_name} power plan,\n"
         "  2. delete both Nitro plans (Nitro Performance and Nitro Battery),\n"
-        "      including their Energy saver setting,\n"
-        "  3. put the built-in screen's refresh rate back if Nitro Modes changed it,\n"
-        "  4. close Nitro Modes.\n\n"
-        "To use Nitro Modes again, re-create the plans by running "
-        "scripts\\New-NitroPlans.ps1 in an admin PowerShell.\n\n"
-        "Windows will ask for admin permission."
+        "  3. put the screen's refresh rate back,\n"
+        "  4. close.\n\n"
+        "Windows will ask for admin permission.\n\n"
+        "To use Nitro Modes again later, run scripts\\New-NitroPlans.ps1 "
+        "in an admin PowerShell."
     )
 
 
@@ -68,7 +71,7 @@ def build_menu(app) -> pystray.Menu:
                          checked=lambda item: app.energy_saver_enabled() is True),
         pystray.MenuItem("Open log folder", lambda icon, item: app.open_logs()),
         pystray.Menu.SEPARATOR,
-        pystray.MenuItem("Restore original plan...", lambda icon, item: app.restore()),
+        pystray.MenuItem(UNDO_LABEL, lambda icon, item: app.restore()),
     )
     return pystray.Menu(
         pystray.MenuItem(lambda item: status_line(app.status()), None, enabled=False),
