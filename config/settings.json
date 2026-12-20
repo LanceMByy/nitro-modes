@@ -1,1 +1,7 @@
-{}
+{
+  "refresh_rate": {
+    "enabled": true,
+    "performance": "max",
+    "battery": 60
+  }
+}

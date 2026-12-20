@@ -32,6 +32,7 @@ from nitro_core import (
     ModeController, StateStore, Status, assert_writes_allowed, default_state_path,
     powershell_switcher, psutil_power_source,
 )
+from display import ModeRefresh, Win32Display
 from nitro_settings import Settings
 from power_extras import (
     BatteryHealth, battery_line, query_energy_saver,
@@ -190,19 +191,48 @@ class TrayApp:
         self.store = StateStore()
         self.store.forget_obsolete()                  # e.g. the old brightness restore point
         self.settings = Settings()
+        self.refresh = ModeRefresh(self.settings, Win32Display(), self.store)
         self.health = BatteryHealth(DATA_DIR / "battery-report.xml")
+        self._switches: list[str] = []                # filled by _switch during tick()
         self._battery: str | None = None              # battery menu line
         self._saver: bool | None = None               # Energy saver in Battery mode (from the plan)
-        self.ctl = ModeController(psutil_power_source, powershell_switcher, self.store)
+        self.ctl = ModeController(psutil_power_source, self._switch, self.store)
         self.wake = threading.Event()
         self.stopping = threading.Event()
         self.busy = threading.Lock()          # one Restore / Clean-up at a time
         self._shown = (None, None, None)
         self.icon = pystray.Icon("NitroModes", make_icon(self.ctl.status()), APP_NAME, build_menu(self))
 
+    def _switch(self, plan: str) -> None:
+        """Plan switcher for the controller; the refresh rate follows after tick(),
+        outside the controller's lock."""
+        powershell_switcher(plan)
+        self._switches.append(plan)
+
     # -- menu actions (layout lives in tray_menu.py) --------------------------
     def status(self) -> Status:
         return self.ctl.status()
+
+    def toggle_refresh(self) -> None:
+        on = not self.settings.refresh_enabled
+        if not self._save_setting(self.settings.set_refresh_enabled, on):
+            return
+        applied = self.ctl.status().applied
+        if on and applied:
+            self._in_thread(lambda: self.refresh.on_switched(applied))
+        elif not on:
+            self._in_thread(self.refresh.put_back)
+
+    def _save_setting(self, setter, value) -> bool:
+        try:
+            setter(value)
+            return True
+        except OSError as e:
+            log.exception("Could not save settings")
+            message_box(f"Could not save {self.settings.path}:\n{e}", MB_OK | MB_ICONERROR)
+            return False
+        finally:
+            self.icon.update_menu()
 
     def battery_line(self) -> str | None:
         return self._battery
@@ -265,6 +295,7 @@ class TrayApp:
         log.info("Quit (active plan is left as it is)")
         self.stopping.set()
         self.wake.set()
+        self.refresh.put_back()       # built-in screen's refresh rate, if Nitro Modes changed it
         self.icon.stop()
 
     # -- Restore / Clean-up (admin, UAC) ---------------------------------------
@@ -382,6 +413,11 @@ class TrayApp:
         while not self.stopping.is_set():
             try:
                 status = self.ctl.tick()
+                switches, self._switches = self._switches, []
+                for plan in switches:
+                    if self.stopping.is_set():
+                        break
+                    self.refresh.on_switched(plan)
                 if self.health.claim():
                     self._in_thread(self.health.refresh)
                 self._battery = battery_line(read_battery_info(self.health.value))

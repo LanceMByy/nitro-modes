@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS.parent))
@@ -20,10 +21,33 @@ import nitro_modes  # noqa: E402
 from nitro_core import (  # noqa: E402
     AUTO, ModeController, ReadOnlyError, StateStore, powershell_switcher,
 )
+from display import Mode, ModeRefresh, Win32Display  # noqa: E402
 from power_extras import set_energy_saver  # noqa: E402
+from refresh_check import run_check  # noqa: E402
+
+
+class _Settings:
+    refresh_enabled = True
+
+    def refresh_for(self, plan):
+        return {"performance": "max", "battery": 60}[plan]
+
+
+class _MemoryStore:
+    def __init__(self):
+        self.data = {}
+
+    def load_extra(self, key):
+        return self.data.get(key)
+
+    def save_extra(self, key, value):
+        if value is None:
+            self.data.pop(key, None)
+        else:
+            self.data[key] = value
 
 PROJECT_MODULES = ("nitro_core", "nitro_modes", "nitro_settings", "power_extras",
-                   "tray_menu", "cleanup_dialog")
+                   "tray_menu", "cleanup_dialog", "display", "refresh_check")
 
 
 class GuardTest(unittest.TestCase):
@@ -39,6 +63,19 @@ class GuardTest(unittest.TestCase):
             set_energy_saver(False)
         with self.assertRaises(ReadOnlyError):
             nitro_modes.run_elevated("-File Restore-Original.ps1", 0)
+        with self.assertRaises(ReadOnlyError):     # refuses before any Windows call
+            Win32Display().apply_rate(r"\\.\DISPLAY1", 60)
+
+    def test_app_and_revert_check_cannot_change_the_real_refresh_rate(self):
+        app_refresh = ModeRefresh(_Settings(), Win32Display(), _MemoryStore())
+        with mock.patch.object(Win32Display, "find_internal", return_value=r"\\.\DISPLAY1"), \
+             mock.patch.object(Win32Display, "modes", return_value=(Mode(2560, 1440, 32, 165), [60, 165])), \
+             mock.patch.object(Win32Display, "test_rate", return_value=0), \
+             mock.patch.object(Win32Display, "_request", side_effect=AssertionError("no DEVMODE for writes")):
+            app_refresh.on_switched("battery")         # logged, not raised: refused
+            self.assertEqual(app_refresh.store.data, {})   # no restore point left behind
+            with self.assertRaises(ReadOnlyError):
+                run_check(Win32Display(), lambda *a: True, 60, sleep=lambda s: None)
 
     def test_controller_with_real_switcher_never_switches(self):
         with tempfile.TemporaryDirectory() as tmp:
